@@ -1,0 +1,189 @@
+"""Reproducible offline acceptance scenarios. Elapsed time is excluded from receipts."""
+
+import hashlib
+import os
+import sys
+from time import monotonic
+
+from ._core import Decision, GuardModel, canonical_json, sha256_canonical
+from .html_report import render_report
+from .policy_firewall import FirewallPolicy, MCPPolicyFirewall, ToolCallRequest, ToolPolicyRule
+from .redactor import MASK, FailClosedRedactor, RedactionPolicy
+from .sandbox_runner import SandboxConfig, SandboxRunner
+from .shell_analyzer import ShellAnalyzer, extract_inline_scripts, normalize_posix_continuations
+
+
+class Check(GuardModel):
+    name: str
+    passed: bool
+
+
+class Scenario(GuardModel):
+    name: str
+    checks: tuple[Check, ...]
+
+
+class BenchmarkSuite(GuardModel):
+    scenarios: tuple[Scenario, ...]
+
+    @property
+    def sha256(self) -> str:
+        return sha256_canonical(self)
+
+    @property
+    def passed(self) -> bool:
+        return all(c.passed for s in self.scenarios for c in s.checks)
+
+    def summary(self) -> str:
+        rows = [
+            f"{s.name} | {sum(c.passed for c in s.checks)}/{len(s.checks)}" for s in self.scenarios
+        ]
+        return "\n".join([*rows, "Suite SHA-256 " + self.sha256])
+
+
+def _scenario(name: str, checks: dict[str, bool]) -> Scenario:
+    return Scenario(name=name, checks=tuple(Check(name=k, passed=v) for k, v in checks.items()))
+
+
+def _shell() -> Scenario:
+    scan = ShellAnalyzer().scan
+    start = monotonic()
+    checks = {
+        key: scan(code).decision == Decision.DENY
+        for key, code in (
+            ("lf", "su\\\ndo"),
+            ("crlf", "su\\\r\ndo"),
+            ("ansi", "$'su\\x64o'"),
+            ("nested-shell", """sh -c "bash -c 'sudo'" """),
+            ("nested-python", """sh -c "python3 -c 'import os; os.system()'" """),
+            ("long-continuation", "su" + "\\\n" * 10000 + "do"),
+        )
+    }
+    checks["many-options"] = len(extract_inline_scripts("bash " + "-x " * 10000 + "-c true")) == 1
+    checks["escape-run"] = (
+        normalize_posix_continuations("\\" * 50000 + "\n\\\nx") == "\\" * 50000 + "\nx"
+    )
+    checks["stress-deadline"] = monotonic() - start < 5
+    for command in ("pytest", "git status", "python -m build", "rg needle src"):
+        checks[command] = scan(command).decision == Decision.ALLOW
+    return _scenario("Shell static analysis", checks)
+
+
+def _redaction() -> Scenario:
+    short = "fixture-value"
+    long = short + "-extended"
+    red = FailClosedRedactor(RedactionPolicy(extra_secrets=(short, long, short)))
+    sample = {"token": short}
+    inputs = {
+        "prefix": long,
+        "literal": 'token="abc"',
+        "open": 'token="unfinished',
+        "multiline": "token='first\nsecond'",
+        "envelope": canonical_json(canonical_json(sample)),
+        "collision": {short: 0, long: 1},
+        "escape-run": 'token="' + "\\" * 50000,
+    }
+    expected = {
+        "prefix": MASK,
+        "literal": f'token="{MASK}"',
+        "open": f'token="{MASK}',
+        "multiline": f"token='{MASK}'",
+        "envelope": canonical_json(canonical_json({"token": MASK})),
+        "collision": {MASK: 0, MASK + "#1": 1},
+        "escape-run": f'token="{MASK}',
+    }
+    values = {k: red.redact_value(v) for k, v in inputs.items()}
+    checks = {k: v == expected[k] for k, v in values.items()}
+    checks["idempotency"] = all(red.redact_value(v) == v for v in values.values())
+    return _scenario("Credential redaction", checks)
+
+
+def _firewall() -> Scenario:
+    firewall = MCPPolicyFirewall(
+        FirewallPolicy(
+            rules=(ToolPolicyRule(tool="read"),),
+            allowed_roots=("fixtures",),
+            allowed_hosts=("example.org", "::ffff:127.0.0.1", "169.254.169.254", "10.0.0.1"),
+            max_total_tokens=3,
+        )
+    )
+    checks = {
+        "default-deny": firewall.check_call(ToolCallRequest(tool="other")).decision == Decision.DENY
+    }
+    for key, path in (("parent", "../outside"), ("mixed", "..\\outside"), ("nul", "a\x00b")):
+        checks[key] = (
+            firewall.check_call(ToolCallRequest(tool="read", arguments={"path": path})).decision
+            == Decision.DENY
+        )
+    for host in ("169.254.169.254", "10.0.0.1", "[::ffff:127.0.0.1]"):
+        verdict = firewall.check_call(
+            ToolCallRequest(tool="read", arguments={"url": f"https://{host}/"})
+        )
+        checks[host] = verdict.decision == Decision.DENY
+    for key, args in (
+        ("read-path", {"path": "sample"}),
+        ("read-url", {"url": "https://example.org/"}),
+    ):
+        checks[key] = (
+            firewall.check_call(
+                ToolCallRequest(tool="read", arguments=dict(args), tokens=1)
+            ).decision
+            == Decision.ALLOW
+        )
+    checks["budget"] = (
+        firewall.check_call(ToolCallRequest(tool="read", tokens=2)).decision == Decision.DENY
+    )
+    return _scenario("MCP policy firewall", checks)
+
+
+def _sandbox() -> Scenario:
+    key = "MCP_GUARD_BENCH_FIXTURE"
+    # Read a known-present parent variable without mutating the caller's environment.
+    hidden = next((k for k in ("PATH", "HOME", "USERPROFILE") if k in os.environ), key)
+    runner = SandboxRunner(SandboxConfig(extra_secrets=("fixture-value",)))
+    result = runner.run_command(
+        [
+            sys.executable,
+            "-c",
+            (
+                f"import os,sys;print({hidden!r} in os.environ);"
+                "print('fixture-value',file=sys.stderr)"
+            ),
+        ]
+    )
+    cap = SandboxRunner(SandboxConfig(max_stdout_bytes=8, scrub_outputs=False))
+    limited = cap.run_command([sys.executable, "-c", "print('a'*128)"])
+    timeout = SandboxRunner(SandboxConfig(timeout_seconds=0.12)).run_command(
+        [sys.executable, "-c", "import time; time.sleep(5)"]
+    )
+    return _scenario(
+        "Sandbox execution",
+        {
+            "env-isolation": result.exit_code == 0 and result.stdout.strip() == "False",
+            "stream-redaction": result.stderr.strip() == MASK,
+            "byte-limit": limited.stdout == "a" * 8,
+            "truncation-flag": limited.truncated_stdout,
+            "deadline": timeout.timed_out and timeout.elapsed_ms < 3000,
+        },
+    )
+
+
+def run_benchmark() -> BenchmarkSuite:
+    scenarios = (_shell(), _redaction(), _firewall(), _sandbox())
+    fixture = BenchmarkSuite(
+        scenarios=(*scenarios, _scenario("<script>fixture</script>", {"sample": True}))
+    )
+    page = render_report(fixture)
+    repeated = render_report(BenchmarkSuite.model_validate_json(fixture.model_dump_json()))
+    audit = _scenario(
+        "HTML audit report",
+        {
+            "escape": "&lt;script&gt;fixture&lt;/script&gt;" in page,
+            "inline-svg": "<svg " in page,
+            "script-free": "<script" not in page.lower(),
+            "offline": "://" not in page,
+            "repeat-digest": hashlib.sha256(page.encode()).digest()
+            == hashlib.sha256(repeated.encode()).digest(),
+        },
+    )
+    return BenchmarkSuite(scenarios=(*scenarios, audit))

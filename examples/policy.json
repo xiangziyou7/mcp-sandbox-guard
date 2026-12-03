@@ -1,0 +1,1 @@
+{"rules":[{"tool":"docs.read","path_fields":["path"]}],"allowed_roots":["examples"],"max_total_tokens":1000}
