@@ -21,7 +21,9 @@ jobs:
       - run: mypy --strict src
       - run: python benchmarks/run_bench.py --check
       - run: mcp-guard benchmark --check
-      - run: mcp-guard fuzz --seed 2026 --iterations 100
+      - run: mcp-guard fuzz --seed 2026 --iterations 200
+      - run: mcp-guard export-schemas --out-dir "${{ runner.temp }}/schemas"
+      - run: mcp-guard export-otlp --from-benchmark --out "${{ runner.temp }}/benchmark.otlp.json"
       - run: mcp-guard diff-policy --base examples/policy.json --candidate examples/policy.toml --json
       - uses: ./
         with:

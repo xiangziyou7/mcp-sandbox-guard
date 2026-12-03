@@ -11,6 +11,7 @@ from mcp_sandbox_guard import (
     ShellAnalyzer,
     ShellRule,
     ToolCallRequest,
+    __version__,
     assert_redacted,
     canonical_json,
     render_sarif_json,
@@ -45,7 +46,7 @@ def test_shell_sarif(severity, level):
     assert doc["version"] == "2.1.0" and doc["$schema"].endswith("sarif-2.1.0.json")
     run = doc["runs"][0]
     driver = run["tool"]["driver"]
-    assert (driver["name"], driver["version"]) == ("mcp-sandbox-guard", "0.2.0")
+    assert (driver["name"], driver["version"]) == ("mcp-sandbox-guard", __version__)
     assert [r["id"] for r in driver["rules"]] == ["first", "second"]
     assert [r["ruleId"] for r in run["results"]] == ["first", "first", "second", "second"]
     assert {r["level"] for r in run["results"]} == {level}

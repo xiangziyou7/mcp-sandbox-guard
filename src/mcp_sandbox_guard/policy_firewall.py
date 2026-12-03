@@ -10,9 +10,21 @@ from collections.abc import Callable, Iterator
 from decimal import Decimal
 from fractions import Fraction
 from pathlib import Path, PureWindowsPath
+from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
-from pydantic import Field, JsonValue, field_validator
+from pydantic import (
+    Field,
+    GetJsonSchemaHandler,
+    JsonValue,
+    SerializerFunctionWrapHandler,
+    field_validator,
+    model_serializer,
+)
+from pydantic.json_schema import JsonSchemaValue
+
+if TYPE_CHECKING:
+    from pydantic_core import CoreSchema
 
 from ._core import Decision, GuardModel, canonical_json, sha256_canonical
 from .redactor import FailClosedRedactor
@@ -75,6 +87,27 @@ class FirewallPolicy(GuardModel):
     max_calls_per_minute: int | None = Field(default=None, ge=0)
     max_total_tokens: int | None = Field(default=None, ge=0)
     max_total_cost: Decimal | None = Field(default=None, ge=0, max_digits=28, decimal_places=12)
+    max_delegation_depth: int = Field(default=8, ge=0, strict=True)
+
+    @model_serializer(mode="wrap")
+    def _wire_policy(self, handler: SerializerFunctionWrapHandler) -> dict[str, object]:
+        # Keep historical receipt fingerprints for policies with the default depth.
+        data: dict[str, object] = handler(self)
+        if self.max_delegation_depth == 8:
+            data.pop("max_delegation_depth", None)
+        return data
+
+    @classmethod
+    def __get_pydantic_json_schema__(
+        cls, core_schema: "CoreSchema", handler: GetJsonSchemaHandler
+    ) -> JsonSchemaValue:
+        # The wrapper only omits an optional default. Describe the model's typed
+        # fields in both modes instead of its serializer's generic dict return type.
+        if core_schema["type"] == "model":
+            return handler(
+                {key: value for key, value in core_schema.items() if key != "serialization"}
+            )
+        return handler(core_schema)
 
     @field_validator("default_decision")
     @classmethod

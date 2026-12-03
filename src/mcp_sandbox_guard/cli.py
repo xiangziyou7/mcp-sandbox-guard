@@ -9,15 +9,23 @@ from io import BytesIO
 from pathlib import Path
 from typing import BinaryIO
 
-from ._benchmark import run_benchmark
+from ._benchmark import BenchmarkSuite, run_benchmark
 from ._core import Decision, canonical_json
+from .delegation import DelegationChain, verify_delegation_chain
 from .fuzzer import run_security_fuzz
 from .html_report import render_report
 from .mcp_middleware import _DEFAULT_LIMIT, MCPJsonRpcGuard, _bounded_lines, _decode
-from .policy_firewall import FirewallPolicy, MCPPolicyFirewall, ToolCallRequest
+from .otlp_audit import export_otlp_audit_bundle
+from .policy_firewall import (
+    FirewallPolicy,
+    MCPPolicyFirewall,
+    PolicyDecisionReceipt,
+    ToolCallRequest,
+)
 from .policy_loader import diff_policies, load_policy
 from .redactor import FailClosedRedactor
 from .sarif import render_sarif_json
+from .schemas import write_schema_bundle
 from .shell_analyzer import ShellAnalyzer
 
 
@@ -114,9 +122,56 @@ def main(argv: Sequence[str] | None = None) -> int:
     report = commands.add_parser("report")
     report.add_argument("--from-benchmark", action="store_true", required=True)
     report.add_argument("--out", type=Path, required=True)
+    delegation = commands.add_parser("verify-delegation")
+    delegation.add_argument("--root-policy", required=True)
+    delegation.add_argument("--chain", required=True)
+    delegation.add_argument("--json", action="store_true")
+    schemas = commands.add_parser("export-schemas")
+    schemas.add_argument("--out-dir", type=Path, required=True)
+    otlp = commands.add_parser("export-otlp")
+    source = otlp.add_mutually_exclusive_group(required=True)
+    source.add_argument("--policy")
+    source.add_argument("--from-benchmark", action="store_true")
+    otlp.add_argument("--request")
+    otlp.add_argument("--out", type=Path, required=True)
+    otlp.add_argument("--start-time-unix-nano", type=int, default=0)
+    otlp.add_argument("--end-time-unix-nano", type=int, default=0)
     args = parser.parse_args(argv)
     redactor = FailClosedRedactor()
     try:
+        if args.command == "verify-delegation":
+            chain = DelegationChain.model_validate_json(_json_input(args.chain))
+            verification = verify_delegation_chain(chain, _policy(args.root_policy))
+            print(
+                canonical_json(verification)
+                if args.json
+                else "valid"
+                if verification.valid
+                else ", ".join(verification.violations)
+            )
+            return int(not verification.valid)
+        if args.command == "export-schemas":
+            write_schema_bundle(args.out_dir)
+            return 0
+        if args.command == "export-otlp":
+            records: BenchmarkSuite | list[PolicyDecisionReceipt]
+            if args.from_benchmark:
+                if args.request:
+                    raise ValueError("Request requires a policy")
+                records = run_benchmark()
+            else:
+                if not args.request:
+                    raise ValueError("Policy requires a request")
+                request = ToolCallRequest.model_validate_json(_json_input(args.request))
+                records = [MCPPolicyFirewall(_policy(args.policy)).check_call(request)]
+            bundle = export_otlp_audit_bundle(
+                records,
+                start_time_unix_nano=args.start_time_unix_nano,
+                end_time_unix_nano=args.end_time_unix_nano,
+            )
+            args.out.write_bytes(canonical_json(bundle).encode("utf-8"))
+            print(bundle.sha256)
+            return 0
         if args.command == "diff-policy":
             changes = diff_policies(
                 load_policy(args.base, allow_privilege_expansion=True),

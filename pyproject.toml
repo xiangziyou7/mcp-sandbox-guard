@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "mcp-sandbox-guard"
-version = "0.2.0"
+version = "1.0.0"
 description = "Offline policy, shell inspection, execution limits and audit receipts for MCP tools"
 readme = "README.md"
 license = "Apache-2.0"
@@ -19,7 +19,7 @@ mcp-guard = "mcp_sandbox_guard.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-mcp_sandbox_guard = ["py.typed"]
+mcp_sandbox_guard = ["py.typed", "artifact-schemas-*.json"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]

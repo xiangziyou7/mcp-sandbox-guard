@@ -43,7 +43,7 @@ def _document(findings: Iterable[_Finding], redactor: FailClosedRedactor | None)
                 "tool": {
                     "driver": {
                         "name": "mcp-sandbox-guard",
-                        "version": "0.2.0",
+                        "version": "1.0.0",
                         "rules": [{"id": key} for key in sorted(rules)],
                     }
                 },

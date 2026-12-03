@@ -1,6 +1,15 @@
 """Offline tool-call policy and execution guards."""
 
 from ._core import Decision, GuardModel, Severity, canonical_json, sha256_canonical
+from .delegation import (
+    DelegationChain,
+    DelegationError,
+    DelegationScope,
+    DelegationToken,
+    DelegationVerificationReport,
+    firewall_for_delegation,
+    verify_delegation_chain,
+)
 from .fuzzer import FuzzFailure, FuzzReport, run_security_fuzz
 from .mcp_middleware import (
     ApprovalCallback,
@@ -10,6 +19,7 @@ from .mcp_middleware import (
     RpcResponse,
     guard_ndjson_stream,
 )
+from .otlp_audit import export_otlp_audit_bundle, receipt_to_otlp_span
 from .policy_firewall import (
     FirewallPolicy,
     MCPPolicyFirewall,
@@ -39,6 +49,7 @@ from .sarif import (
     to_sarif_from_receipt,
     to_sarif_from_shell,
 )
+from .schemas import export_artifact_schemas, write_schema_bundle
 from .shell_analyzer import (
     InlineScript,
     ShellAnalyzer,
@@ -47,12 +58,18 @@ from .shell_analyzer import (
     extract_inline_scripts,
     normalize_posix_continuations,
 )
+from .stream_redactor import StreamingRedactor
 
-__version__ = "0.2.0"
+__version__ = "1.0.0"
 
 __all__ = [
     "ApprovalCallback",
     "Decision",
+    "DelegationChain",
+    "DelegationError",
+    "DelegationScope",
+    "DelegationToken",
+    "DelegationVerificationReport",
     "FailClosedRedactor",
     "FirewallPolicy",
     "FuzzFailure",
@@ -78,20 +95,27 @@ __all__ = [
     "ShellAnalyzer",
     "ShellRule",
     "ShellScanReport",
+    "StreamingRedactor",
     "ToolCallRequest",
     "ToolPolicyRule",
     "assert_redacted",
     "canonical_json",
     "diff_policies",
+    "export_artifact_schemas",
+    "export_otlp_audit_bundle",
     "extract_inline_scripts",
     "find_secret_markers",
+    "firewall_for_delegation",
     "guard_ndjson_stream",
     "load_policy",
     "normalize_posix_continuations",
+    "receipt_to_otlp_span",
     "render_sarif_json",
     "run_security_fuzz",
     "sha256_canonical",
     "to_sarif_from_benchmark",
     "to_sarif_from_receipt",
     "to_sarif_from_shell",
+    "verify_delegation_chain",
+    "write_schema_bundle",
 ]

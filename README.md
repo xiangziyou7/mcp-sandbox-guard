@@ -2,7 +2,7 @@
 
 [简体中文](README_zh.md)
 
-An offline policy firewall for agents that call Model Context Protocol (MCP) tools. A host can authorize a call, bound a local process, and scrub the result before returning it to the model. Version 0.2.0 runs on Python 3.11 or later with Pydantic 2.7 through 2.x as its only runtime dependency.
+An offline policy firewall for agents that call Model Context Protocol (MCP) tools. A host can authorize a call, bound a local process, and scrub the result before returning it to the model. Version 1.0.0 runs on Python 3.11 or later with Pydantic 2.7 through 2.x as its only runtime dependency.
 
 ## Try a guarded call
 
@@ -84,6 +84,21 @@ mcp-guard check-call --policy examples/policy.toml --request examples/request.js
 mcp-guard benchmark --check --sarif benchmark.sarif
 ```
 
+## Delegation and audit export
+
+Start with `DelegationChain(root_agent="root")`. Each call to `chain.delegate(root_policy, child_agent, child_policy)` returns the extended immutable chain. Persist it with `canonical_json(chain)`. The host pins the issued leaf digest and uses `firewall_for_delegation(chain, root_policy)` for admission. Reuse that firewall for the lifetime of its budget.
+
+Pass decoded text chunks to `StreamingRedactor().redact_stream(chunks)`, or use one instance for successive `feed` calls and finish with `flush()`. The default pending payload limit is 64 KiB. See [architecture](docs/ARCHITECTURE.md) for multiline handling and trust boundaries.
+
+```console
+mcp-guard verify-delegation --root-policy examples/policy.toml --chain chain.json --json
+mcp-guard export-schemas --out-dir schemas
+mcp-guard export-otlp --policy examples/policy.toml --request examples/request.json --out call.otlp.json
+mcp-guard export-otlp --from-benchmark --out benchmark.otlp.json
+```
+
+OTLP export prints the SHA-256 of the local JSON file. Supply integer timestamps with `--start-time-unix-nano` and `--end-time-unix-nano`. Both default to zero for replay. The composite action accepts `schema-dir` to write the eight schemas and their checksum index.
+
 ## Composite GitHub Action
 
 In a checkout of this repository, the action runs the benchmark and accepts either or both optional file pairs. The SARIF file contains call findings when a request is supplied and benchmark findings otherwise. Uploading the file is a separate workflow step.
@@ -105,7 +120,7 @@ steps:
 
 ## Offline benchmark
 
-The eight scenarios run 55 checks on synthetic inputs. The shell corpus allowed all four development commands. The firewall allowed both compliant calls. All seven redaction fixtures remained stable on a second pass. The stress checks exercise 10,000 options or continuations and runs of 50,000 backslashes. The suite hashes case names and pass states so machine speed does not change a passing digest.
+The ten scenarios run 63 checks on synthetic inputs. The shell corpus allowed all four development commands. The firewall allowed both compliant calls. All seven redaction fixtures remained stable on a second pass. The stress checks exercise 10,000 options or continuations and runs of 50,000 backslashes. The suite hashes case names and pass states so machine speed does not change a passing digest.
 
 ```text
 Shell static analysis | 13/13
@@ -116,7 +131,9 @@ HTML audit report | 5/5
 Policy inheritance and escalation diff | 4/4
 MCP JSON-RPC 2.0 guard middleware | 5/5
 SARIF 2.1.0 & invariant fuzzing | 5/5
-Suite SHA-256 9e136a31bf43e23889b6af55bb11afa4314bfb89a6c0dc184c5b14675175a6c7
+Multi-agent capability delegation & streaming redaction | 4/4
+OTLP security audit spans & Draft 2020-12 schemas | 4/4
+Suite SHA-256 a0bcbe7d2d514dd51a8eef5f652c27dcc67c3d7de8847ef400c2d8fce199f14d
 ```
 
 Run the same checks as CI after installing the development tools. The test suite verifies this summary in both languages.

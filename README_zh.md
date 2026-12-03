@@ -2,7 +2,7 @@
 
 [English](README.md)
 
-面向智能体宿主的离线 MCP 工具调用防火墙。宿主可以在分派工具前检查请求，限制本地进程的运行时间和输出字节数，并在结果返回模型前清理凭据。v0.2.0 支持 Python 3.11 及以上版本，唯一运行时依赖为 Pydantic 2.7 至 2.x。
+面向智能体宿主的离线 MCP 工具调用防火墙。宿主可以在分派工具前检查请求，限制本地进程的运行时间和输出字节数，并在结果返回模型前清理凭据。v1.0.0 支持 Python 3.11 及以上版本，唯一运行时依赖为 Pydantic 2.7 至 2.x。
 
 ## 运行示例
 
@@ -84,6 +84,21 @@ mcp-guard check-call --policy examples/policy.toml --request examples/request.js
 mcp-guard benchmark --check --sarif benchmark.sarif
 ```
 
+## 委托、流式脱敏与审计导出
+
+用 `DelegationChain(root_agent="root")` 建立起点，调用 `chain.delegate(root_policy, child_agent, child_policy)` 得到新链。用 `canonical_json(chain)` 保存，用 `firewall_for_delegation(chain, root_policy)` 校验并创建叶节点防火墙。宿主保存签发时的叶令牌摘要，并在同一计费周期内复用防火墙。
+
+将已解码的文本块交给 `StreamingRedactor().redact_stream(chunks)`，也可在同一实例上调用 `feed`，最后调用 `flush()`。待处理正文默认上限为 64 KiB。多行处理和宿主职责见[架构说明](docs/ARCHITECTURE.md)。
+
+```console
+mcp-guard verify-delegation --root-policy examples/policy.toml --chain chain.json --json
+mcp-guard export-schemas --out-dir schemas
+mcp-guard export-otlp --policy examples/policy.toml --request examples/request.json --out call.otlp.json
+mcp-guard export-otlp --from-benchmark --out benchmark.otlp.json
+```
+
+OTLP 命令打印本地 JSON 文件的 SHA-256。可用 `--start-time-unix-nano` 和 `--end-time-unix-nano` 传入纳秒时间戳，两者默认均为零，便于复验。组合 Action 支持用 `schema-dir` 导出八份 Schema 及其校验清单。
+
 ## GitHub 组合 Action
 
 在本仓库的检出目录中，以下 Action 运行基准检查。工具调用与策略比较各接受一对可选文件。提供工具请求时，SARIF 文件记录调用发现；仅运行基准时，文件记录基准发现。如需上传，须在工作流中另设步骤。
@@ -105,7 +120,7 @@ steps:
 
 ## 离线基准
 
-八个场景共 55 项检查。Shell 放行了全部四条开发命令，防火墙放行了两条合规请求，七个脱敏样本二次处理均保持稳定。压力样本包含一万个选项或续行符，以及连续五万个反斜杠。摘要覆盖检查项名称与通过状态，机器速度不会改变通过时的摘要。
+十个场景共 63 项检查。Shell 放行了全部四条开发命令，防火墙放行了两条合规请求，七个脱敏样本二次处理均保持稳定。压力样本包含一万个选项或续行符，以及连续五万个反斜杠。摘要覆盖检查项名称与通过状态，机器速度不会改变通过时的摘要。
 
 ```text
 Shell static analysis | 13/13
@@ -116,7 +131,9 @@ HTML audit report | 5/5
 Policy inheritance and escalation diff | 4/4
 MCP JSON-RPC 2.0 guard middleware | 5/5
 SARIF 2.1.0 & invariant fuzzing | 5/5
-Suite SHA-256 9e136a31bf43e23889b6af55bb11afa4314bfb89a6c0dc184c5b14675175a6c7
+Multi-agent capability delegation & streaming redaction | 4/4
+OTLP security audit spans & Draft 2020-12 schemas | 4/4
+Suite SHA-256 a0bcbe7d2d514dd51a8eef5f652c27dcc67c3d7de8847ef400c2d8fce199f14d
 ```
 
 安装开发工具后，可运行与 CI 相同的检查。测试会对照实际输出核验两份 README 的基准摘要。

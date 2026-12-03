@@ -1,6 +1,7 @@
 """Reproducible offline acceptance scenarios. Elapsed time is excluded from receipts."""
 
 import hashlib
+import json
 import os
 import sys
 from pathlib import Path
@@ -8,6 +9,7 @@ from tempfile import TemporaryDirectory
 from time import monotonic
 
 from ._core import Decision, GuardModel, canonical_json, sha256_canonical
+from .delegation import DelegationChain, firewall_for_delegation, verify_delegation_chain
 from .fuzzer import run_security_fuzz
 from .html_report import render_report
 from .mcp_middleware import MCPJsonRpcGuard
@@ -17,6 +19,7 @@ from .redactor import MASK, FailClosedRedactor, RedactionPolicy
 from .sandbox_runner import SandboxConfig, SandboxRunner
 from .sarif import render_sarif_json, to_sarif_from_benchmark
 from .shell_analyzer import ShellAnalyzer, extract_inline_scripts, normalize_posix_continuations
+from .stream_redactor import StreamingRedactor
 
 
 class Check(GuardModel):
@@ -255,6 +258,58 @@ def _exports() -> Scenario:
     )
 
 
+def _delegation() -> Scenario:
+    root = FirewallPolicy(rules=(ToolPolicyRule(tool="read"),), max_total_tokens=9)
+    planner = root.model_copy(update={"max_total_tokens": 4})
+    worker = planner.model_copy(update={"max_total_tokens": 2})
+    chain = DelegationChain(root_agent="root").delegate(root, "planner", planner)
+    chain = chain.delegate(root, "worker", worker).delegate(root, "tool_runner", worker)
+    firewall = firewall_for_delegation(chain, root)
+    request = ToolCallRequest(tool="read", tokens=2)
+    changed = chain.tokens[-1].model_copy(update={"parent_token_sha256": "0" * 64})
+    tampered = chain.model_copy(update={"tokens": (*chain.tokens[:-1], changed)})
+    stream = StreamingRedactor(max_buffer_bytes=32)
+    cleaned = "".join(stream.redact_stream(["Bearer ", "fixture\n", "a" * 64, "\nok\n"]))
+    return _scenario(
+        "Multi-agent capability delegation & streaming redaction",
+        {
+            "three-hops": verify_delegation_chain(chain, root).valid,
+            "leaf-budget": firewall.check_call(request).decision == Decision.ALLOW
+            and firewall.check_call(request).decision == Decision.DENY,
+            "hash-binding": not verify_delegation_chain(tampered, root).valid,
+            "split-and-overflow": cleaned == "Bearer " + MASK + "\n[OMITTED]\nok\n",
+        },
+    )
+
+
+def _telemetry() -> Scenario:
+    from .otlp_audit import export_otlp_audit_bundle
+    from .schemas import write_schema_bundle
+
+    receipt = MCPPolicyFirewall().check_call(ToolCallRequest(tool="read"))
+    bundle = export_otlp_audit_bundle([receipt], start_time_unix_nano=1, end_time_unix_nano=2)
+    with TemporaryDirectory() as tmp:
+        write_schema_bundle(tmp)
+        root = Path(tmp)
+        index = json.loads((root / "index.json").read_bytes())
+        return _scenario(
+            "OTLP security audit spans & Draft 2020-12 schemas",
+            {
+                "decision-span": receipt.request_sha256 in canonical_json(bundle),
+                "canonical-export": bundle.sha256
+                == export_otlp_audit_bundle(
+                    [receipt], start_time_unix_nano=1, end_time_unix_nano=2
+                ).sha256,
+                "schema-inventory": index["schema_version"] == "1.0.0"
+                and len(index["schemas"]) == 8,
+                "schema-checksums": all(
+                    hashlib.sha256((root / name).read_bytes()).hexdigest() == digest
+                    for name, digest in index["schemas"].items()
+                ),
+            },
+        )
+
+
 def run_benchmark() -> BenchmarkSuite:
     scenarios = (_shell(), _redaction(), _firewall(), _sandbox())
     fixture = BenchmarkSuite(
@@ -273,4 +328,14 @@ def run_benchmark() -> BenchmarkSuite:
             == hashlib.sha256(repeated.encode()).digest(),
         },
     )
-    return BenchmarkSuite(scenarios=(*scenarios, audit, _inheritance(), _middleware(), _exports()))
+    return BenchmarkSuite(
+        scenarios=(
+            *scenarios,
+            audit,
+            _inheritance(),
+            _middleware(),
+            _exports(),
+            _delegation(),
+            _telemetry(),
+        )
+    )

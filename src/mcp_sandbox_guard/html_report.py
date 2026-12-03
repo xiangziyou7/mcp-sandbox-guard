@@ -30,6 +30,7 @@ def render_report(suite: "BenchmarkSuite") -> str:
         "svg{max-width:100%;height:auto}@media(max-width:34rem){th,td{font-size:.85rem}}"
         "th,td{padding:.7em;text-align:left;border-bottom:1px solid #ddd}code{overflow-wrap:anywhere}"
         f"</style><main><h1>MCP guard audit</h1><table><caption>{len(rows)} benchmark scenarios"
+        f" &middot; {sum(len(s.checks) for s in suite.scenarios)} checks"
         "</caption><thead><tr><th>Scenario</th><th>Passed</th>"
         "<th>Pass rate</th><th>Failed checks</th></tr></thead><tbody>"
         + "".join(rows)

@@ -147,7 +147,13 @@ def diff_policies(base: FirewallPolicy, candidate: FirewallPolicy) -> PolicyDiff
                 covered = tuple(sorted(raw for p, raw in after.items() if p.is_relative_to(path)))
                 record(not adding_widens, field, before[path], "remove", covered_paths=covered)
 
-    for cap in ("max_argument_bytes", "max_calls_per_minute", "max_total_tokens", "max_total_cost"):
+    for cap in (
+        "max_argument_bytes",
+        "max_calls_per_minute",
+        "max_total_tokens",
+        "max_total_cost",
+        "max_delegation_depth",
+    ):
         left, right = getattr(base, cap), getattr(candidate, cap)
         if left != right:
             record(
