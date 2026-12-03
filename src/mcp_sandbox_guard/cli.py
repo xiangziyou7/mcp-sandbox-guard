@@ -25,8 +25,10 @@ from .policy_firewall import (
 from .policy_loader import diff_policies, load_policy
 from .redactor import FailClosedRedactor
 from .sarif import render_sarif_json
-from .schemas import write_schema_bundle
+from .schemas import LATEST_SCHEMA_VERSION, SCHEMA_VERSION, write_schema_bundle
 from .shell_analyzer import ShellAnalyzer
+from .simulator import TaintEvent, load_simulation_policy, read_events, simulate_policy_change
+from .taint import TaintPolicy, TaintTracker
 
 
 def _json_input(source: str) -> bytes:
@@ -86,7 +88,15 @@ def _guard_rpc(source: str, policy: FirewallPolicy, out: Path | None, as_json: b
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="mcp-guard")
+    return _main(argv, "mcp-guard", SCHEMA_VERSION)
+
+
+def msg_main(argv: Sequence[str] | None = None) -> int:
+    return _main(argv, "msg", LATEST_SCHEMA_VERSION)
+
+
+def _main(argv: Sequence[str] | None, prog: str, artifact_version: str) -> int:
+    parser = argparse.ArgumentParser(prog=prog)
     commands = parser.add_subparsers(dest="command", required=True)
     scan = commands.add_parser("scan-shell")
     scan.add_argument("--code", required=True)
@@ -128,6 +138,20 @@ def main(argv: Sequence[str] | None = None) -> int:
     delegation.add_argument("--json", action="store_true")
     schemas = commands.add_parser("export-schemas")
     schemas.add_argument("--out-dir", type=Path, required=True)
+    simulation = commands.add_parser("simulate-policy")
+    simulation.add_argument("--events", type=Path, required=True)
+    simulation.add_argument("--baseline", type=Path, required=True)
+    simulation.add_argument("--candidate", type=Path, required=True)
+    simulation.add_argument("--fail-on-relaxation", action="store_true")
+    simulation.add_argument("--json", action="store_true")
+    taint = commands.add_parser("check-taint")
+    taint.add_argument(
+        "--events", type=Path, required=True, help="one session of taint observations"
+    )
+    taint.add_argument("--request", required=True, help="sink request JSON object or file")
+    taint.add_argument("--policy", help="trusted taint policy JSON object or file")
+    taint.add_argument("--json", action="store_true")
+    taint.add_argument("--sarif", type=Path)
     otlp = commands.add_parser("export-otlp")
     source = otlp.add_mutually_exclusive_group(required=True)
     source.add_argument("--policy")
@@ -136,9 +160,58 @@ def main(argv: Sequence[str] | None = None) -> int:
     otlp.add_argument("--out", type=Path, required=True)
     otlp.add_argument("--start-time-unix-nano", type=int, default=0)
     otlp.add_argument("--end-time-unix-nano", type=int, default=0)
+    for exporter in (schemas, otlp):
+        exporter.add_argument(
+            "--artifact-version",
+            choices=(SCHEMA_VERSION, LATEST_SCHEMA_VERSION),
+            default=artifact_version,
+        )
     args = parser.parse_args(argv)
     redactor = FailClosedRedactor()
     try:
+        if args.command == "simulate-policy":
+            report_data = simulate_policy_change(
+                read_events(args.events),
+                load_simulation_policy(args.baseline),
+                load_simulation_policy(args.candidate),
+            )
+            print(
+                canonical_json(report_data)
+                if args.json
+                else f"{len(report_data.newly_blocked)} newly blocked, "
+                f"{len(report_data.newly_allowed)} newly allowed, "
+                f"strictness delta {report_data.strictness_delta}, "
+                f"privilege relaxation {report_data.has_privilege_relaxation}"
+            )
+            return int(args.fail_on_relaxation and report_data.has_privilege_relaxation)
+        if args.command == "check-taint":
+            tracker = TaintTracker(
+                TaintPolicy.model_validate(_decode(_json_input(args.policy)))
+                if args.policy
+                else None
+            )
+            session = None
+            for number, event in enumerate(read_events(args.events), 1):
+                if not isinstance(event, TaintEvent) or session not in (None, event.session):
+                    raise ValueError("Expected observations from one session")
+                session = event.session
+                tracker.record_output(
+                    event.tool,
+                    event.call_id or str(number),
+                    event.output,
+                    arguments=event.arguments,
+                    labels=event.labels,
+                )
+            sink = ToolCallRequest.model_validate(_decode(_json_input(args.request)))
+            flow = tracker.check_sink(sink.tool, sink.arguments)
+            if args.sarif:
+                args.sarif.write_bytes(render_sarif_json(flow).encode("utf-8"))
+            print(
+                canonical_json(redactor.redact_value(flow.model_dump(mode="json")))
+                if args.json
+                else flow.action.value
+            )
+            return int(not flow.allowed)
         if args.command == "verify-delegation":
             chain = DelegationChain.model_validate_json(_json_input(args.chain))
             verification = verify_delegation_chain(chain, _policy(args.root_policy))
@@ -151,14 +224,14 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
             return int(not verification.valid)
         if args.command == "export-schemas":
-            write_schema_bundle(args.out_dir)
+            write_schema_bundle(args.out_dir, args.artifact_version)
             return 0
         if args.command == "export-otlp":
             records: BenchmarkSuite | list[PolicyDecisionReceipt]
             if args.from_benchmark:
                 if args.request:
                     raise ValueError("Request requires a policy")
-                records = run_benchmark()
+                records = run_benchmark(version=args.artifact_version)
             else:
                 if not args.request:
                     raise ValueError("Policy requires a request")

@@ -2,7 +2,7 @@
 
 [简体中文](README_zh.md)
 
-An offline policy firewall for agents that call Model Context Protocol (MCP) tools. A host can authorize a call, bound a local process, and scrub the result before returning it to the model. Version 1.0.0 runs on Python 3.11 or later with Pydantic 2.7 through 2.x as its only runtime dependency.
+An offline policy firewall for agents that call Model Context Protocol (MCP) tools. A host can authorize a call, bound a local process, and scrub the result before returning it to the model. Version 1.1.0 runs on Python 3.11 or later with Pydantic 2.7 through 2.x as its only runtime dependency.
 
 ## Try a guarded call
 
@@ -84,6 +84,20 @@ mcp-guard check-call --policy examples/policy.toml --request examples/request.js
 mcp-guard benchmark --check --sarif benchmark.sarif
 ```
 
+## Session information flow and offline replay
+
+Give each ordered host session its own `TaintTracker`. Pass it to `MCPJsonRpcGuard(firewall, taint_tracker=tracker)` to observe admitted tool responses before returning them and check subsequent calls before reserving quota. For direct adapters, use `firewall.check_call(request, taint_tracker=tracker)` and `firewall.record_output(tracker, request, call_id, output)`. Use trusted call identifiers and configure source and sink names for custom adapters.
+
+`check-taint` evaluates one sink against JSONL observations. This example returns 1 because a shell argument copies text from a web response. The supplied shell command is only inspected.
+
+```console
+msg check-taint --events examples/taint.jsonl --request '{"tool":"shell","arguments":{"command":"git status"}}' --json
+msg simulate-policy --events examples/replay.jsonl --baseline examples/policy.toml --candidate examples/policy.json --fail-on-relaxation --json
+msg export-schemas --out-dir schemas-1.1
+```
+
+Simulation rows identify the event by its one-based position. Inspect `newly_allowed` to find calls that gained admission. The CI gate also flags a denial that became eligible for approval. The architecture guide describes event fields, policy configuration, byte spans, fingerprint matching and declassification.
+
 ## Delegation and audit export
 
 Start with `DelegationChain(root_agent="root")`. Each call to `chain.delegate(root_policy, child_agent, child_policy)` returns the extended immutable chain. Persist it with `canonical_json(chain)`. The host pins the issued leaf digest and uses `firewall_for_delegation(chain, root_policy)` for admission. Reuse that firewall for the lifetime of its budget.
@@ -97,7 +111,7 @@ mcp-guard export-otlp --policy examples/policy.toml --request examples/request.j
 mcp-guard export-otlp --from-benchmark --out benchmark.otlp.json
 ```
 
-OTLP export prints the SHA-256 of the local JSON file. Supply integer timestamps with `--start-time-unix-nano` and `--end-time-unix-nano`. Both default to zero for replay. The composite action accepts `schema-dir` to write the eight schemas and their checksum index.
+OTLP export prints the SHA-256 of the local JSON file. Supply integer timestamps with `--start-time-unix-nano` and `--end-time-unix-nano`. Both default to zero for replay. The composite action accepts `schema-dir` to write the ten schemas and their checksum index.
 
 ## Composite GitHub Action
 
@@ -120,7 +134,7 @@ steps:
 
 ## Offline benchmark
 
-The ten scenarios run 63 checks on synthetic inputs. The shell corpus allowed all four development commands. The firewall allowed both compliant calls. All seven redaction fixtures remained stable on a second pass. The stress checks exercise 10,000 options or continuations and runs of 50,000 backslashes. The suite hashes case names and pass states so machine speed does not change a passing digest.
+The twelve scenarios run 73 checks on synthetic inputs. The shell corpus allowed all four development commands. The firewall allowed both compliant calls. All seven redaction fixtures remained stable on a second pass. The stress checks exercise 10,000 options or continuations and runs of 50,000 backslashes. The suite hashes case names and pass states so machine speed does not change a passing digest.
 
 ```text
 Shell static analysis | 13/13
@@ -133,7 +147,9 @@ MCP JSON-RPC 2.0 guard middleware | 5/5
 SARIF 2.1.0 & invariant fuzzing | 5/5
 Multi-agent capability delegation & streaming redaction | 4/4
 OTLP security audit spans & Draft 2020-12 schemas | 4/4
-Suite SHA-256 a0bcbe7d2d514dd51a8eef5f652c27dcc67c3d7de8847ef400c2d8fce199f14d
+Information-flow taint exfiltration & untrusted-to-shell escalation guard | 5/5
+Offline policy simulation & privilege-relaxation detection | 5/5
+Suite SHA-256 367a2e7b661982b4f5429b732716833c176b5051909bb8e065f12d3f5bd32063
 ```
 
 Run the same checks as CI after installing the development tools. The test suite verifies this summary in both languages.

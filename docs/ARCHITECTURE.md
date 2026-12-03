@@ -1,4 +1,4 @@
-# MCP Sandbox Guard v1.0.0
+# MCP Sandbox Guard v1.1.0
 
 ## Admission and execution boundary
 
@@ -26,11 +26,47 @@ The streaming API accepts decoded text. A byte transport should use one incremen
 
 At overflow the scrubber emits one omission marker, clears the payload, and consumes the remaining record through a safe delimiter. PEM bodies, folded credential headers and ambiguous multiline quoted values are suppressed. A structured first record followed by a newline can receive an SSE text prefix so the concatenated stream remains valid scrubbed text. Completed ordinary lines pass through the configured redactor and a marker check. EOF flushes the pending record and resets parser state. The iterator yields completed pieces incrementally. The string returned by `feed` can grow with the output size of that call.
 
+## Session information flow
+
+The host serializes tool dispatch and response observation within one tracker per session. Supply it through the optional `taint_tracker` argument on the RPC guard or firewall admission call. A live tool response passes through the tracker before returning to the caller. A flow denial precedes spending, approval and dispatch. Dry runs produce no observations.
+
+`record_output(source_tool, call_id, output, arguments=..., labels=...)` classifies a JSON response using configured tool globs, common path and URL fields, sensitive filenames and the redactor's credential and email matches. Trusted adapters can supply additional labels. Tool globs are case-insensitive and match qualified names or dot-separated suffixes, including MCP double-underscore namespaces. Path globs inspect normalized full paths and basenames. Configure custom source, network, write, shell and delegation tool names to match the effects of the installed adapters.
+
+Each provenance token binds the label, host-supplied tool and call identifiers, half-open byte range and content digest. A top-level string uses UTF-8 offsets. Objects and arrays use offsets in sorted, ASCII-escaped canonical JSON. SHA-256 signatures index contiguous eight-byte windows in decoded values. Shorter values use every byte of the value. Any indexed window can match inside a longer argument, including an object key. A shared fragment can therefore trigger a conservative denial. Treat digests and trusted identifiers as sensitive audit metadata.
+
+SECRET, PII and RESTRICTED_FS block external sinks for the remainder of the session. A copied sensitive or INTERNAL_REPO fragment blocks any sink. UNTRUSTED_WEB blocks a matching fragment at a high-risk sink. A `DeclassificationRule` authorizes an exact source and sink pair, optionally restricted to one call ID. It requires a justification. The decision, SARIF finding and OTLP span retain the review evidence. Other matching labels can still deny the call. At a combined 65,536 provenance tokens and signature references the tracker denies subsequent calls. Dispose of the tracker when the host ends the session.
+
+`TaintTracker(audit=callback)` sends each evaluated flow decision to the host, including approvals and denials in live RPC dispatch. The callback can pass the decision to `render_sarif_json` or `receipt_to_otlp_span`.
+
+## Offline simulation
+
+Both policies receive the same ordered records, with independent firewalls, clocks, trackers and budgets per session. Ordinary JSON/TOML firewall policies support the existing inheritance loader. A composite policy accepts `[firewall]` and `[taint]` sections. For example, this composite treats a custom adapter's output as internal repository data.
+
+```toml
+[[firewall.rules]]
+tool = "catalog.lookup"
+
+[taint.taint_sources]
+"catalog.lookup" = ["INTERNAL_REPO"]
+```
+
+Each UTF-8 JSONL line contains one event, up to 1 MiB including its line ending. Records accept optional `session`, `call_id` and nondecreasing integer `timestamp` in seconds. Each session starts at time zero. An omitted timestamp keeps its previous time.
+
+| Event kind | Recorded fields | Replay effect |
+| --- | --- | --- |
+| `call` (default) | `tool`, optional `arguments`, `tokens`, `cost`, `output` | Evaluate the real firewall. Observe a supplied output only on the side admitting that call. |
+| `shell` | `command`, optional `tool` (default `shell`) | Apply shell inspection and the named tool's firewall rule. |
+| `taint` | `tool`, `output`, optional `arguments` and `labels` | Seed both sessions with a trusted observation, for example a read preceding the transcript. |
+
+No event dispatches a tool or executes a command. Path policy checks use the host's current roots and symlinks, so replay against the original filesystem layout when those checks matter. Rows identify calls by input position and contain both decisions and reason codes. ASK retains its review status and counts as unadmitted. The strictness delta subtracts newly allowed calls from newly blocked calls. Any new admission or DENY-to-ASK change sets the relaxation flag, including when other calls became stricter. The gate covers the supplied events. Use static `diff-policy` to inspect unexercised permissions. Empty decision batches and malformed records produce an input error.
+
 ## Offline audit formats
 
 OTLP JSON projects decisions onto fixed attribute names. Available policy and request digests, the decision, and sorted unique violation codes are exported. RPC records inherit receipt digests when present. Shell spans fingerprint the normalized command and use the ruleset digest. All attribute strings undergo redaction and contract verification. The status enum uses 1 for ALLOW and 2 for a denial, pending approval or error. Caller-supplied unsigned 64-bit nanosecond times are encoded as decimal strings. IDs derive from canonical sanitized span data, timestamps and the record's ordinal. The bundle checksum covers the canonical UTF-8 document exactly as written to disk.
 
-The Draft 2020-12 bundle contains one schema per artifact. The package ships the eight serialization schemas generated with Pydantic 2.14.4, with versioned URNs and the Draft 2020-12 dialect. Freezing these at release keeps the bytes stable across supported Pydantic versions. The separate index identifies version 1.0.0 and hashes the exact UTF-8 bytes of each file, including its final LF. The writer stages all files before replacing schemas and publishes the index last. Readers consuming a directory during a rewrite should verify the index hashes and retry on a mismatch.
+The v1.1.0 bundle combines the eight frozen v1.0.0 serialization schemas with TaintDecision and PolicySimulationReport. Each schema keeps its original versioned URN and Draft 2020-12 dialect. The index hashes the exact UTF-8 bytes of each file including its final LF. The writer stages the files and publishes the index last. Consumers verify those hashes when reading during an update. Use separate directories for different export versions.
+
+`msg export-schemas` exports ten artifacts. Existing Python schema calls and the `mcp-guard` schema and benchmark OTLP exporters default to v1.0.0. Select v1.1.0 with the Python `version` argument or the exporters' `--artifact-version` option. The v1.1.0 benchmark contains twelve scenarios, and the HTML report renders one inline SVG per scenario.
 
 ## CLI status
 

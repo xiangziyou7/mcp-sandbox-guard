@@ -1,0 +1,3 @@
+{"tool":"docs.read","arguments":{"path":"request.json"}}
+{"kind":"taint","tool":"web.fetch","call_id":"read-1","output":"git status"}
+{"kind":"shell","command":"git status"}

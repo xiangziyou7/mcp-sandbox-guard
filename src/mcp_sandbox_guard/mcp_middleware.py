@@ -5,15 +5,17 @@ from collections.abc import Callable, Iterable, Iterator
 from io import BufferedIOBase, RawIOBase, TextIOBase
 from typing import Literal, Protocol
 
-from pydantic import JsonValue
+from pydantic import JsonValue, TypeAdapter
 
 from ._core import Decision, GuardModel, canonical_json
 from .policy_firewall import MCPPolicyFirewall, PolicyDecisionReceipt, ToolCallRequest
+from .taint import TaintTracker
 
 Handler = Callable[[str, dict[str, JsonValue]], object]
 ApprovalCallback = Callable[[PolicyDecisionReceipt], bool]
 _DEFAULT_METHODS = ("initialize", "notifications/initialized", "ping", "tools/list")
 _DEFAULT_LIMIT = 1024 * 1024
+_JSON_VALUE = TypeAdapter[JsonValue](JsonValue)
 RpcResponse = dict[str, JsonValue]
 
 
@@ -56,10 +58,12 @@ class MCPJsonRpcGuard:
         *,
         approval_callback: ApprovalCallback | None = None,
         passthrough_methods: Iterable[str] = _DEFAULT_METHODS,
+        taint_tracker: TaintTracker | None = None,
     ):
         self.firewall = firewall or MCPPolicyFirewall()
         self.approval_callback = approval_callback
         self.passthrough_methods = frozenset(passthrough_methods)
+        self.taint_tracker = taint_tracker
 
     def handle(self, frame: object, handler: Handler | None = None) -> RpcResponse | None:
         """Return a wire response, or None for a valid lifecycle notification."""
@@ -98,7 +102,11 @@ class MCPJsonRpcGuard:
                 if not isinstance(name, str) or not name or not isinstance(arguments, dict):
                     return _invalid(line, -32602, request_id)
                 request = ToolCallRequest(tool=name, arguments=arguments)
-                receipt = self.firewall.check_call(request)
+                receipt = (
+                    self.firewall.check_call(request, taint_tracker=self.taint_tracker)
+                    if self.taint_tracker
+                    else self.firewall.check_call(request)
+                )
                 arguments = request.arguments
                 receipt = PolicyDecisionReceipt.model_validate(
                     self.firewall.inspect_output(receipt.model_dump(mode="json"))
@@ -115,6 +123,14 @@ class MCPJsonRpcGuard:
                 )
         except (ValueError, TypeError, RecursionError, OverflowError):
             return _invalid(line, -32602, request_id)
+        except Exception:
+            if self.taint_tracker is None:
+                raise
+            return RpcAuditRecord(
+                line=line,
+                status="error",
+                response=None if notification else _error(request_id, -32603, "Internal error"),
+            )
 
         try:
             if (
@@ -146,6 +162,13 @@ class MCPJsonRpcGuard:
             response = self.firewall.inspect_output(
                 {"jsonrpc": "2.0", "id": request_id, "result": payload}
             )
+            if self.taint_tracker and handler is not None and method == "tools/call":
+                self.firewall.record_output(
+                    self.taint_tracker,
+                    request,
+                    str(request_id),
+                    _JSON_VALUE.validate_python(payload),
+                )
             if not isinstance(response, dict) or "result" not in response:
                 raise ValueError("Invalid redacted response")
             canonical_json(response)

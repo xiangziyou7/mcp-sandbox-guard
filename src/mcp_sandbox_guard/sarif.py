@@ -9,6 +9,7 @@ from ._core import Decision, canonical_json
 from .policy_firewall import PolicyDecisionReceipt
 from .redactor import FailClosedRedactor, RedactionContractError
 from .shell_analyzer import ShellScanReport
+from .taint import TaintDecision
 
 if TYPE_CHECKING:
     from ._benchmark import BenchmarkSuite
@@ -43,7 +44,7 @@ def _document(findings: Iterable[_Finding], redactor: FailClosedRedactor | None)
                 "tool": {
                     "driver": {
                         "name": "mcp-sandbox-guard",
-                        "version": "1.0.0",
+                        "version": "1.1.0",
                         "rules": [{"id": key} for key in sorted(rules)],
                     }
                 },
@@ -92,6 +93,22 @@ def to_sarif_from_receipt(
     )
 
 
+def to_sarif_from_taint(
+    decision: TaintDecision, *, redactor: FailClosedRedactor | None = None
+) -> Sarif:
+    findings: list[_Finding] = []
+    if not decision.allowed or decision.declassifications:
+        findings.append(
+            (
+                decision.reason,
+                "note" if decision.allowed else "error",
+                "Information flow decision",
+                decision.model_dump(mode="json"),
+            )
+        )
+    return _document(findings, redactor)
+
+
 def to_sarif_from_benchmark(
     suite: "BenchmarkSuite", *, redactor: FailClosedRedactor | None = None
 ) -> Sarif:
@@ -112,7 +129,7 @@ def to_sarif_from_benchmark(
 
 
 def render_sarif_json(
-    source: "Sarif | ShellScanReport | PolicyDecisionReceipt | BenchmarkSuite",
+    source: "Sarif | ShellScanReport | PolicyDecisionReceipt | TaintDecision | BenchmarkSuite",
     *,
     redactor: FailClosedRedactor | None = None,
 ) -> str:
@@ -121,6 +138,8 @@ def render_sarif_json(
         doc = to_sarif_from_shell(source, redactor=scrub)
     elif isinstance(source, PolicyDecisionReceipt):
         doc = to_sarif_from_receipt(source, redactor=scrub)
+    elif isinstance(source, TaintDecision):
+        doc = to_sarif_from_taint(source, redactor=scrub)
     elif isinstance(source, dict):
         clean = scrub.redact_value(source)
         if not isinstance(clean, dict):

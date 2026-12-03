@@ -48,6 +48,7 @@ from .sarif import (
     to_sarif_from_benchmark,
     to_sarif_from_receipt,
     to_sarif_from_shell,
+    to_sarif_from_taint,
 )
 from .schemas import export_artifact_schemas, write_schema_bundle
 from .shell_analyzer import (
@@ -58,13 +59,23 @@ from .shell_analyzer import (
     extract_inline_scripts,
     normalize_posix_continuations,
 )
+from .simulator import PolicySimulationReport, SimulationPolicy, simulate_policy_change
 from .stream_redactor import StreamingRedactor
+from .taint import (
+    DeclassificationRule,
+    TaintDecision,
+    TaintLabel,
+    TaintPolicy,
+    TaintProvenance,
+    TaintTracker,
+)
 
-__version__ = "1.0.0"
+__version__ = "1.1.0"
 
 __all__ = [
     "ApprovalCallback",
     "Decision",
+    "DeclassificationRule",
     "DelegationChain",
     "DelegationError",
     "DelegationScope",
@@ -83,6 +94,7 @@ __all__ = [
     "PolicyDecisionReceipt",
     "PolicyDiff",
     "PolicyEscalationError",
+    "PolicySimulationReport",
     "RedactionContractError",
     "RedactionPolicy",
     "RpcAuditRecord",
@@ -95,7 +107,13 @@ __all__ = [
     "ShellAnalyzer",
     "ShellRule",
     "ShellScanReport",
+    "SimulationPolicy",
     "StreamingRedactor",
+    "TaintDecision",
+    "TaintLabel",
+    "TaintPolicy",
+    "TaintProvenance",
+    "TaintTracker",
     "ToolCallRequest",
     "ToolPolicyRule",
     "assert_redacted",
@@ -113,9 +131,11 @@ __all__ = [
     "render_sarif_json",
     "run_security_fuzz",
     "sha256_canonical",
+    "simulate_policy_change",
     "to_sarif_from_benchmark",
     "to_sarif_from_receipt",
     "to_sarif_from_shell",
+    "to_sarif_from_taint",
     "verify_delegation_chain",
     "write_schema_bundle",
 ]

@@ -1,0 +1,708 @@
+{
+  "BenchmarkSuite": {
+    "$defs": {
+      "Check": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "passed": {
+            "title": "Passed",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "passed"
+        ],
+        "title": "Check",
+        "type": "object"
+      },
+      "Scenario": {
+        "additionalProperties": false,
+        "properties": {
+          "checks": {
+            "items": {
+              "$ref": "#/$defs/Check"
+            },
+            "title": "Checks",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "checks"
+        ],
+        "title": "Scenario",
+        "type": "object"
+      }
+    },
+    "$id": "urn:mcp-sandbox-guard:1.0.0:BenchmarkSuite",
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "properties": {
+      "scenarios": {
+        "items": {
+          "$ref": "#/$defs/Scenario"
+        },
+        "title": "Scenarios",
+        "type": "array"
+      }
+    },
+    "required": [
+      "scenarios"
+    ],
+    "title": "BenchmarkSuite",
+    "type": "object"
+  },
+  "DelegationVerificationReport": {
+    "$id": "urn:mcp-sandbox-guard:1.0.0:DelegationVerificationReport",
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "properties": {
+      "chain_sha256": {
+        "title": "Chain Sha256",
+        "type": "string"
+      },
+      "depth": {
+        "title": "Depth",
+        "type": "integer"
+      },
+      "policy_sha256": {
+        "title": "Policy Sha256",
+        "type": "string"
+      },
+      "root_policy_sha256": {
+        "title": "Root Policy Sha256",
+        "type": "string"
+      },
+      "valid": {
+        "title": "Valid",
+        "type": "boolean"
+      },
+      "violations": {
+        "items": {
+          "type": "string"
+        },
+        "title": "Violations",
+        "type": "array"
+      }
+    },
+    "required": [
+      "valid",
+      "depth",
+      "root_policy_sha256",
+      "policy_sha256",
+      "chain_sha256",
+      "violations"
+    ],
+    "title": "DelegationVerificationReport",
+    "type": "object"
+  },
+  "FirewallPolicy": {
+    "$defs": {
+      "Decision": {
+        "enum": [
+          "allow",
+          "ask",
+          "deny"
+        ],
+        "title": "Decision",
+        "type": "string"
+      },
+      "ToolPolicyRule": {
+        "additionalProperties": false,
+        "properties": {
+          "decision": {
+            "$ref": "#/$defs/Decision",
+            "default": "allow"
+          },
+          "path_fields": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Path Fields",
+            "type": "array"
+          },
+          "shell_fields": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Shell Fields",
+            "type": "array"
+          },
+          "tool": {
+            "minLength": 1,
+            "title": "Tool",
+            "type": "string"
+          },
+          "url_fields": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Url Fields",
+            "type": "array"
+          }
+        },
+        "required": [
+          "tool"
+        ],
+        "title": "ToolPolicyRule",
+        "type": "object"
+      }
+    },
+    "$id": "urn:mcp-sandbox-guard:1.0.0:FirewallPolicy",
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "properties": {
+      "allowed_hosts": {
+        "default": [],
+        "items": {
+          "type": "string"
+        },
+        "title": "Allowed Hosts",
+        "type": "array"
+      },
+      "allowed_roots": {
+        "default": [],
+        "items": {
+          "type": "string"
+        },
+        "title": "Allowed Roots",
+        "type": "array"
+      },
+      "allowed_schemes": {
+        "default": [
+          "https"
+        ],
+        "items": {
+          "type": "string"
+        },
+        "title": "Allowed Schemes",
+        "type": "array"
+      },
+      "default_decision": {
+        "$ref": "#/$defs/Decision",
+        "default": "deny"
+      },
+      "denied_paths": {
+        "default": [],
+        "items": {
+          "type": "string"
+        },
+        "title": "Denied Paths",
+        "type": "array"
+      },
+      "max_argument_bytes": {
+        "default": 65536,
+        "minimum": 1,
+        "title": "Max Argument Bytes",
+        "type": "integer"
+      },
+      "max_calls_per_minute": {
+        "anyOf": [
+          {
+            "minimum": 0,
+            "type": "integer"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Max Calls Per Minute"
+      },
+      "max_delegation_depth": {
+        "default": 8,
+        "minimum": 0,
+        "title": "Max Delegation Depth",
+        "type": "integer"
+      },
+      "max_total_cost": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Max Total Cost"
+      },
+      "max_total_tokens": {
+        "anyOf": [
+          {
+            "minimum": 0,
+            "type": "integer"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Max Total Tokens"
+      },
+      "rules": {
+        "default": [],
+        "items": {
+          "$ref": "#/$defs/ToolPolicyRule"
+        },
+        "title": "Rules",
+        "type": "array"
+      }
+    },
+    "title": "FirewallPolicy",
+    "type": "object"
+  },
+  "FuzzReport": {
+    "$defs": {
+      "FuzzFailure": {
+        "additionalProperties": false,
+        "properties": {
+          "invariant": {
+            "title": "Invariant",
+            "type": "string"
+          },
+          "iteration": {
+            "title": "Iteration",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "iteration",
+          "invariant"
+        ],
+        "title": "FuzzFailure",
+        "type": "object"
+      }
+    },
+    "$id": "urn:mcp-sandbox-guard:1.0.0:FuzzReport",
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "properties": {
+      "checks_run": {
+        "title": "Checks Run",
+        "type": "integer"
+      },
+      "failures": {
+        "items": {
+          "$ref": "#/$defs/FuzzFailure"
+        },
+        "title": "Failures",
+        "type": "array"
+      },
+      "iterations": {
+        "title": "Iterations",
+        "type": "integer"
+      },
+      "passed": {
+        "readOnly": true,
+        "title": "Passed",
+        "type": "boolean"
+      },
+      "seed": {
+        "title": "Seed",
+        "type": "integer"
+      },
+      "sha256": {
+        "readOnly": true,
+        "title": "Sha256",
+        "type": "string"
+      }
+    },
+    "required": [
+      "seed",
+      "iterations",
+      "checks_run",
+      "failures",
+      "passed",
+      "sha256"
+    ],
+    "title": "FuzzReport",
+    "type": "object"
+  },
+  "PolicyDecisionReceipt": {
+    "$defs": {
+      "Decision": {
+        "enum": [
+          "allow",
+          "ask",
+          "deny"
+        ],
+        "title": "Decision",
+        "type": "string"
+      },
+      "JsonValue": {}
+    },
+    "$id": "urn:mcp-sandbox-guard:1.0.0:PolicyDecisionReceipt",
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "properties": {
+      "decision": {
+        "$ref": "#/$defs/Decision"
+      },
+      "policy_sha256": {
+        "title": "Policy Sha256",
+        "type": "string"
+      },
+      "redacted_arguments": {
+        "$ref": "#/$defs/JsonValue"
+      },
+      "request_sha256": {
+        "title": "Request Sha256",
+        "type": "string"
+      },
+      "violations": {
+        "items": {
+          "type": "string"
+        },
+        "title": "Violations",
+        "type": "array"
+      }
+    },
+    "required": [
+      "policy_sha256",
+      "request_sha256",
+      "decision",
+      "violations",
+      "redacted_arguments"
+    ],
+    "title": "PolicyDecisionReceipt",
+    "type": "object"
+  },
+  "PolicyDiff": {
+    "$defs": {
+      "Decision": {
+        "enum": [
+          "allow",
+          "ask",
+          "deny"
+        ],
+        "title": "Decision",
+        "type": "string"
+      },
+      "PolicyChange": {
+        "additionalProperties": false,
+        "properties": {
+          "covered_paths": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Covered Paths",
+            "type": "array"
+          },
+          "field": {
+            "title": "Field",
+            "type": "string"
+          },
+          "operation": {
+            "title": "Operation",
+            "type": "string"
+          },
+          "rule": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ToolPolicyRule"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "tool": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Tool"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "field",
+          "value",
+          "operation"
+        ],
+        "title": "PolicyChange",
+        "type": "object"
+      },
+      "ToolPolicyRule": {
+        "additionalProperties": false,
+        "properties": {
+          "decision": {
+            "$ref": "#/$defs/Decision",
+            "default": "allow"
+          },
+          "path_fields": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Path Fields",
+            "type": "array"
+          },
+          "shell_fields": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Shell Fields",
+            "type": "array"
+          },
+          "tool": {
+            "minLength": 1,
+            "title": "Tool",
+            "type": "string"
+          },
+          "url_fields": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Url Fields",
+            "type": "array"
+          }
+        },
+        "required": [
+          "tool"
+        ],
+        "title": "ToolPolicyRule",
+        "type": "object"
+      }
+    },
+    "$id": "urn:mcp-sandbox-guard:1.0.0:PolicyDiff",
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "properties": {
+      "escalations": {
+        "items": {
+          "$ref": "#/$defs/PolicyChange"
+        },
+        "title": "Escalations",
+        "type": "array"
+      },
+      "is_escalation": {
+        "readOnly": true,
+        "title": "Is Escalation",
+        "type": "boolean"
+      },
+      "restrictions": {
+        "items": {
+          "$ref": "#/$defs/PolicyChange"
+        },
+        "title": "Restrictions",
+        "type": "array"
+      },
+      "sha256": {
+        "readOnly": true,
+        "title": "Sha256",
+        "type": "string"
+      }
+    },
+    "required": [
+      "escalations",
+      "restrictions",
+      "is_escalation",
+      "sha256"
+    ],
+    "title": "PolicyDiff",
+    "type": "object"
+  },
+  "SandboxExecutionResult": {
+    "$id": "urn:mcp-sandbox-guard:1.0.0:SandboxExecutionResult",
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "properties": {
+      "elapsed_ms": {
+        "title": "Elapsed Ms",
+        "type": "number"
+      },
+      "exit_code": {
+        "title": "Exit Code",
+        "type": "integer"
+      },
+      "redaction_applied": {
+        "title": "Redaction Applied",
+        "type": "boolean"
+      },
+      "stderr": {
+        "title": "Stderr",
+        "type": "string"
+      },
+      "stdout": {
+        "title": "Stdout",
+        "type": "string"
+      },
+      "timed_out": {
+        "title": "Timed Out",
+        "type": "boolean"
+      },
+      "truncated_stderr": {
+        "title": "Truncated Stderr",
+        "type": "boolean"
+      },
+      "truncated_stdout": {
+        "title": "Truncated Stdout",
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "exit_code",
+      "timed_out",
+      "truncated_stdout",
+      "truncated_stderr",
+      "stdout",
+      "stderr",
+      "elapsed_ms",
+      "redaction_applied"
+    ],
+    "title": "SandboxExecutionResult",
+    "type": "object"
+  },
+  "ShellScanReport": {
+    "$defs": {
+      "Decision": {
+        "enum": [
+          "allow",
+          "ask",
+          "deny"
+        ],
+        "title": "Decision",
+        "type": "string"
+      },
+      "InlineScript": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "interpreter": {
+            "title": "Interpreter",
+            "type": "string"
+          },
+          "language": {
+            "enum": [
+              "bash",
+              "python",
+              "javascript",
+              "perl",
+              "ruby"
+            ],
+            "title": "Language",
+            "type": "string"
+          }
+        },
+        "required": [
+          "interpreter",
+          "language",
+          "code"
+        ],
+        "title": "InlineScript",
+        "type": "object"
+      },
+      "Severity": {
+        "enum": [
+          "info",
+          "low",
+          "medium",
+          "high",
+          "critical"
+        ],
+        "title": "Severity",
+        "type": "string"
+      },
+      "ShellFinding": {
+        "additionalProperties": false,
+        "properties": {
+          "decision": {
+            "$ref": "#/$defs/Decision"
+          },
+          "depth": {
+            "title": "Depth",
+            "type": "integer"
+          },
+          "rule_id": {
+            "title": "Rule Id",
+            "type": "string"
+          },
+          "severity": {
+            "$ref": "#/$defs/Severity"
+          }
+        },
+        "required": [
+          "rule_id",
+          "severity",
+          "decision",
+          "depth"
+        ],
+        "title": "ShellFinding",
+        "type": "object"
+      }
+    },
+    "$id": "urn:mcp-sandbox-guard:1.0.0:ShellScanReport",
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "properties": {
+      "decision": {
+        "$ref": "#/$defs/Decision"
+      },
+      "elapsed_ms": {
+        "title": "Elapsed Ms",
+        "type": "number"
+      },
+      "findings": {
+        "items": {
+          "$ref": "#/$defs/ShellFinding"
+        },
+        "title": "Findings",
+        "type": "array"
+      },
+      "inline_scripts": {
+        "items": {
+          "$ref": "#/$defs/InlineScript"
+        },
+        "title": "Inline Scripts",
+        "type": "array"
+      },
+      "normalized_command": {
+        "title": "Normalized Command",
+        "type": "string"
+      },
+      "ruleset_sha256": {
+        "title": "Ruleset Sha256",
+        "type": "string"
+      }
+    },
+    "required": [
+      "decision",
+      "findings",
+      "normalized_command",
+      "inline_scripts",
+      "elapsed_ms",
+      "ruleset_sha256"
+    ],
+    "title": "ShellScanReport",
+    "type": "object"
+  }
+}

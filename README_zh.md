@@ -2,7 +2,7 @@
 
 [English](README.md)
 
-面向智能体宿主的离线 MCP 工具调用防火墙。宿主可以在分派工具前检查请求，限制本地进程的运行时间和输出字节数，并在结果返回模型前清理凭据。v1.0.0 支持 Python 3.11 及以上版本，唯一运行时依赖为 Pydantic 2.7 至 2.x。
+面向智能体宿主的离线 MCP 工具调用防火墙。宿主可以在分派工具前检查请求，限制本地进程的运行时间和输出字节数，并在结果返回模型前清理凭据。v1.1.0 支持 Python 3.11 及以上版本，唯一运行时依赖为 Pydantic 2.7 至 2.x。
 
 ## 运行示例
 
@@ -84,6 +84,18 @@ mcp-guard check-call --policy examples/policy.toml --request examples/request.js
 mcp-guard benchmark --check --sarif benchmark.sarif
 ```
 
+## 会话污点跟踪与离线回放
+
+为每个会话创建一个 `TaintTracker`，通过 `MCPJsonRpcGuard(firewall, taint_tracker=tracker)` 接入。宿主按序处理同一会话的调用。跟踪器在结果返回前记录指纹，在后续调用扣减配额前检查流向。自定义适配器可用 `TaintPolicy` 配置数据来源、外发工具和高风险工具。
+
+```console
+msg check-taint --events examples/taint.jsonl --request '{"tool":"shell","arguments":{"command":"git status"}}' --json
+msg simulate-policy --events examples/replay.jsonl --baseline examples/policy.toml --candidate examples/policy.json --fail-on-relaxation --json
+msg export-schemas --out-dir schemas-1.1
+```
+
+第一条命令返回 1，原因是 Shell 参数复制了网页响应。回放报告用行号定位决策，分别列出新增拒绝、新增放行及两类未变结果。发布门禁也会报告从拒绝变为允许申请审批的调用。旧版 schema 导出 API 默认提供八份冻结文件，新入口提供十份。事件字段、字节偏移和解分类规则见架构说明。
+
 ## 委托、流式脱敏与审计导出
 
 用 `DelegationChain(root_agent="root")` 建立起点，调用 `chain.delegate(root_policy, child_agent, child_policy)` 得到新链。用 `canonical_json(chain)` 保存，用 `firewall_for_delegation(chain, root_policy)` 校验并创建叶节点防火墙。宿主保存签发时的叶令牌摘要，并在同一计费周期内复用防火墙。
@@ -97,7 +109,7 @@ mcp-guard export-otlp --policy examples/policy.toml --request examples/request.j
 mcp-guard export-otlp --from-benchmark --out benchmark.otlp.json
 ```
 
-OTLP 命令打印本地 JSON 文件的 SHA-256。可用 `--start-time-unix-nano` 和 `--end-time-unix-nano` 传入纳秒时间戳，两者默认均为零，便于复验。组合 Action 支持用 `schema-dir` 导出八份 Schema 及其校验清单。
+OTLP 命令打印本地 JSON 文件的 SHA-256。可用 `--start-time-unix-nano` 和 `--end-time-unix-nano` 传入纳秒时间戳，两者默认均为零，便于复验。组合 Action 支持用 `schema-dir` 导出十份 Schema 及其校验清单。
 
 ## GitHub 组合 Action
 
@@ -120,7 +132,7 @@ steps:
 
 ## 离线基准
 
-十个场景共 63 项检查。Shell 放行了全部四条开发命令，防火墙放行了两条合规请求，七个脱敏样本二次处理均保持稳定。压力样本包含一万个选项或续行符，以及连续五万个反斜杠。摘要覆盖检查项名称与通过状态，机器速度不会改变通过时的摘要。
+十二个场景共 73 项检查。Shell 放行了全部四条开发命令，防火墙放行了两条合规请求，七个脱敏样本二次处理均保持稳定。压力样本包含一万个选项或续行符，以及连续五万个反斜杠。摘要覆盖检查项名称与通过状态，机器速度不会改变通过时的摘要。
 
 ```text
 Shell static analysis | 13/13
@@ -133,7 +145,9 @@ MCP JSON-RPC 2.0 guard middleware | 5/5
 SARIF 2.1.0 & invariant fuzzing | 5/5
 Multi-agent capability delegation & streaming redaction | 4/4
 OTLP security audit spans & Draft 2020-12 schemas | 4/4
-Suite SHA-256 a0bcbe7d2d514dd51a8eef5f652c27dcc67c3d7de8847ef400c2d8fce199f14d
+Information-flow taint exfiltration & untrusted-to-shell escalation guard | 5/5
+Offline policy simulation & privilege-relaxation detection | 5/5
+Suite SHA-256 367a2e7b661982b4f5429b732716833c176b5051909bb8e065f12d3f5bd32063
 ```
 
 安装开发工具后，可运行与 CI 相同的检查。测试会对照实际输出核验两份 README 的基准摘要。

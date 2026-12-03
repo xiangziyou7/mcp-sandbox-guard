@@ -8,6 +8,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import monotonic
 
+from pydantic import JsonValue
+
 from ._core import Decision, GuardModel, canonical_json, sha256_canonical
 from .delegation import DelegationChain, firewall_for_delegation, verify_delegation_chain
 from .fuzzer import run_security_fuzz
@@ -19,7 +21,9 @@ from .redactor import MASK, FailClosedRedactor, RedactionPolicy
 from .sandbox_runner import SandboxConfig, SandboxRunner
 from .sarif import render_sarif_json, to_sarif_from_benchmark
 from .shell_analyzer import ShellAnalyzer, extract_inline_scripts, normalize_posix_continuations
+from .simulator import simulate_policy_change
 from .stream_redactor import StreamingRedactor
+from .taint import DeclassificationRule, TaintPolicy, TaintTracker
 
 
 class Check(GuardModel):
@@ -282,14 +286,14 @@ def _delegation() -> Scenario:
     )
 
 
-def _telemetry() -> Scenario:
+def _telemetry(version: str) -> Scenario:
     from .otlp_audit import export_otlp_audit_bundle
     from .schemas import write_schema_bundle
 
     receipt = MCPPolicyFirewall().check_call(ToolCallRequest(tool="read"))
     bundle = export_otlp_audit_bundle([receipt], start_time_unix_nano=1, end_time_unix_nano=2)
     with TemporaryDirectory() as tmp:
-        write_schema_bundle(tmp)
+        write_schema_bundle(tmp, version)
         root = Path(tmp)
         index = json.loads((root / "index.json").read_bytes())
         return _scenario(
@@ -300,8 +304,8 @@ def _telemetry() -> Scenario:
                 == export_otlp_audit_bundle(
                     [receipt], start_time_unix_nano=1, end_time_unix_nano=2
                 ).sha256,
-                "schema-inventory": index["schema_version"] == "1.0.0"
-                and len(index["schemas"]) == 8,
+                "schema-inventory": index["schema_version"] == version
+                and len(index["schemas"]) == (8 if version == "1.0.0" else 10),
                 "schema-checksums": all(
                     hashlib.sha256((root / name).read_bytes()).hexdigest() == digest
                     for name, digest in index["schemas"].items()
@@ -310,7 +314,52 @@ def _telemetry() -> Scenario:
         )
 
 
-def run_benchmark() -> BenchmarkSuite:
+def _taint() -> Scenario:
+    tracker = TaintTracker()
+    tracker.record_output("read", "1", {"password": "fixture violet"})
+    egress = tracker.check_sink("upload", {})
+    web = TaintTracker()
+    web.record_output("web.fetch", "2", "print sample")
+    args: dict[str, JsonValue] = {"command": "print sample"}
+    reviewed = TaintPolicy(
+        declassifications=(
+            DeclassificationRule(
+                source_tool="web.fetch",
+                sink_tool="shell",
+                justification="Reviewed sample command",
+            ),
+        )
+    )
+    return _scenario(
+        "Information-flow taint exfiltration & untrusted-to-shell escalation guard",
+        {
+            "session-egress": not egress.allowed,
+            "substring": not tracker.check_sink("echo", {"text": "fixture vi"}).allowed,
+            "untrusted-shell": not web.check_sink("shell", args).allowed,
+            "reviewed-flow": web.check_sink("shell", args, reviewed).reason == "declassified",
+            "safe-audit": "fixture violet" not in render_sarif_json(egress),
+        },
+    )
+
+
+def _simulation() -> Scenario:
+    base = FirewallPolicy(rules=(ToolPolicyRule(tool="old"), ToolPolicyRule(tool="both")))
+    candidate = FirewallPolicy(rules=(ToolPolicyRule(tool="new"), ToolPolicyRule(tool="both")))
+    events = [{"tool": name} for name in ("old", "new", "both", "neither")]
+    diff = simulate_policy_change(events, base, candidate)
+    return _scenario(
+        "Offline policy simulation & privilege-relaxation detection",
+        {
+            "newly-blocked": [r.event for r in diff.newly_blocked] == [1],
+            "newly-allowed": [r.event for r in diff.newly_allowed] == [2],
+            "unchanged": len(diff.unchanged_allowed) == len(diff.unchanged_denied) == 1,
+            "mixed-gate": diff.strictness_delta == 0 and diff.has_privilege_relaxation,
+            "stable-replay": diff == simulate_policy_change(iter(events), base, candidate),
+        },
+    )
+
+
+def run_benchmark(*, version: str = "1.1.0") -> BenchmarkSuite:
     scenarios = (_shell(), _redaction(), _firewall(), _sandbox())
     fixture = BenchmarkSuite(
         scenarios=(*scenarios, _scenario("<script>fixture</script>", {"sample": True}))
@@ -336,6 +385,7 @@ def run_benchmark() -> BenchmarkSuite:
             _middleware(),
             _exports(),
             _delegation(),
-            _telemetry(),
+            _telemetry(version),
+            *(() if version == "1.0.0" else (_taint(), _simulation())),
         )
     )

@@ -26,6 +26,8 @@ from pydantic.json_schema import JsonSchemaValue
 if TYPE_CHECKING:
     from pydantic_core import CoreSchema
 
+    from .taint import TaintLabel, TaintTracker
+
 from ._core import Decision, GuardModel, canonical_json, sha256_canonical
 from .redactor import FailClosedRedactor
 from .shell_analyzer import ShellAnalyzer
@@ -267,18 +269,40 @@ class MCPPolicyFirewall:
             }
         )
 
-    def check_call(self, request: ToolCallRequest) -> PolicyDecisionReceipt:
+    def check_call(
+        self,
+        request: ToolCallRequest,
+        *,
+        shell_command: bool = False,
+        taint_tracker: "TaintTracker | None" = None,
+    ) -> PolicyDecisionReceipt:
         encoded = canonical_json(request)
         digest = hashlib.sha256(encoded.encode("ascii")).hexdigest()
         request = ToolCallRequest.model_validate_json(encoded)
         args = request.arguments
         rule = self._rules.get(request.tool)
+        oversized = len(canonical_json(args)) > self.policy.max_argument_bytes
+        if taint_tracker is not None and not oversized:
+            flow = taint_tracker.check_sink(
+                request.tool,
+                args,
+                external=bool(rule and rule.url_fields),
+                high_risk=shell_command or bool(rule and rule.shell_fields),
+            )
+            if not flow.allowed:
+                return PolicyDecisionReceipt(
+                    policy_sha256=self.policy_sha256,
+                    request_sha256=digest,
+                    decision=Decision.DENY,
+                    violations=(flow.reason,),
+                    redacted_arguments="[OMITTED]",
+                )
         decision = rule.decision if rule else self.policy.default_decision
         issues: set[str] = set()
         if decision == Decision.DENY:
             issues.add("tool-denied")
         clean: JsonValue
-        if len(canonical_json(args)) > self.policy.max_argument_bytes:
+        if oversized:
             issues.add("argument-size")
             clean = "[OMITTED]"
         else:
@@ -291,7 +315,7 @@ class MCPPolicyFirewall:
             for required in path_keys | url_keys | shell_keys:
                 if required not in args:
                     issues.add("required-field")
-            shell_tool = request.tool.lower().split(".")[-1] in _SHELL_TOOLS
+            shell_tool = shell_command or request.tool.lower().split(".")[-1] in _SHELL_TOOLS
             inspected = False
             ask = False
             for key, value in _fields(args):
@@ -338,3 +362,26 @@ class MCPPolicyFirewall:
         clean = self.redactor.redact_value(value)
         self.redactor.assert_redacted(clean)
         return clean
+
+    def record_output(
+        self,
+        tracker: "TaintTracker",
+        request: ToolCallRequest,
+        call_id: str,
+        output: JsonValue,
+        *,
+        labels: tuple["TaintLabel", ...] = (),
+    ) -> None:
+        """Observe an admitted response using this adapter's declared fields and redactor."""
+        from .taint import TaintLabel
+
+        rule = self._rules.get(request.tool)
+        tracker.record_output(
+            request.tool,
+            call_id,
+            output,
+            arguments=request.arguments,
+            path_fields=rule.path_fields if rule else (),
+            redactor=self.redactor,
+            labels=(*labels, TaintLabel.UNTRUSTED_WEB) if rule and rule.url_fields else labels,
+        )

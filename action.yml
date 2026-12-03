@@ -2,7 +2,7 @@ name: MCP sandbox guard
 description: Run the offline benchmark and optional tool-call and policy review gates.
 inputs:
   schema-dir:
-    description: Optional output directory for the v1.0.0 artifact schemas and checksum index
+    description: Optional output directory for the v1.1.0 artifact schemas and checksum index
     required: false
   policy:
     description: Tool-call policy file, paired with request
@@ -40,7 +40,7 @@ runs:
           exit 2
         fi
         export_args=()
-        if [[ -n "$SCHEMA_DIR" ]]; then mcp-guard export-schemas --out-dir "$SCHEMA_DIR"; fi
+        if [[ -n "$SCHEMA_DIR" ]]; then mcp-guard export-schemas --artifact-version 1.1.0 --out-dir "$SCHEMA_DIR"; fi
         if [[ -n "$SARIF" ]]; then export_args=(--sarif "$SARIF"); fi
         if [[ -n "$POLICY" ]]; then
           mcp-guard benchmark --check

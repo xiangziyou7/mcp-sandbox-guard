@@ -77,6 +77,15 @@ class FailClosedRedactor:
         self._exact = re.compile("|".join(map(re.escape, literals))) if secrets else None
 
     def redact_text(self, text: str) -> str:
+        return self._redact_text(text, None)
+
+    def redacted_spans(self, text: str) -> list[tuple[int, int, str]]:
+        """Character ranges of recognized credentials and email addresses in source text."""
+        spans: list[tuple[int, int, str]] = []
+        self._redact_text(text, spans)
+        return spans
+
+    def _redact_text(self, text: str, spans: list[tuple[int, int, str]] | None) -> str:
         out: list[str] = []
         pos = 0
         literals = (
@@ -85,39 +94,59 @@ class FailClosedRedactor:
             else iter(())
         )
         literal = next(literals, None)
+        if spans is not None and self._exact:
+            spans.extend(
+                (m.start(), m.end(), "SECRET")
+                for m in self._exact.finditer(text)
+                if m[0] not in (MASK, OMITTED)
+            )
         while m := _FIELDS.search(text, pos):
             out.append(text[pos : m.start()])
             end = m.end()
             replacement = MASK
+            start = m.start()
+            trim = 0
             if m["pem"]:
                 footer = "-----END " + m["label"] + "-----"
                 at = text.find(footer, end)
                 end = len(text) if at < 0 else at + len(footer)
             elif m["header"]:
+                start = end
                 line = _LINE.match(text, end)
                 assert line is not None
                 end = line.end()
                 while fold := _FOLD.match(text, end):
                     end = fold.end()
+                if spans is not None:
+                    bearer = re.match(r"Bearer[ \t]+([^\s,;]+)", text[start:end], re.IGNORECASE)
+                    if bearer:
+                        spans.append((start + bearer.start(1), start + bearer.end(1), "SECRET"))
                 replacement = m[0] + MASK
             elif m["url"]:
+                start = end
                 authority = _USERINFO.match(text, end)
                 assert authority is not None
                 end = authority.end()
                 replacement = m[0] + MASK + "@"
             elif m["assignment"] or m["bearer"]:
+                start = end
                 q = text[end : end + 1]
                 ref = _REFERENCE.match(text, end) if m["assignment"] else None
                 if ref:
                     replacement = m[0] + ref[0]
                     end = ref.end()
+                    start = end
                 elif q in ("'", '"'):
                     end, closed = _quote_end(text, end)
+                    start += 1
+                    trim = int(closed)
                     replacement = m[0] + q + MASK + (q if closed else "")
                 else:
                     value = _VALUE.match(text, end)
                     end = value.end() if value else end
                     replacement = m[0] + MASK
+            if spans is not None and start < end - trim and text[start : end - trim] != MASK:
+                spans.append((start, end - trim, "PII" if m["email"] else "SECRET"))
             # A shape match can bisect an independently configured literal. Mask
             # the entire ambiguous record before either replacement loses its suffix.
             while literal is not None and literal.start() < end:

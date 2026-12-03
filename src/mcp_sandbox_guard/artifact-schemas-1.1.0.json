@@ -1,0 +1,263 @@
+{
+  "PolicySimulationReport": {
+    "$defs": {
+      "Decision": {
+        "enum": [
+          "allow",
+          "ask",
+          "deny"
+        ],
+        "title": "Decision",
+        "type": "string"
+      },
+      "SimulationRow": {
+        "additionalProperties": false,
+        "properties": {
+          "baseline": {
+            "$ref": "#/$defs/Decision"
+          },
+          "baseline_reasons": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Baseline Reasons",
+            "type": "array"
+          },
+          "candidate": {
+            "$ref": "#/$defs/Decision"
+          },
+          "candidate_reasons": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Candidate Reasons",
+            "type": "array"
+          },
+          "event": {
+            "title": "Event",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "event",
+          "baseline",
+          "candidate",
+          "baseline_reasons",
+          "candidate_reasons"
+        ],
+        "title": "SimulationRow",
+        "type": "object"
+      }
+    },
+    "$id": "urn:mcp-sandbox-guard:1.1.0:PolicySimulationReport",
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "properties": {
+      "has_privilege_relaxation": {
+        "readOnly": true,
+        "title": "Has Privilege Relaxation",
+        "type": "boolean"
+      },
+      "newly_allowed": {
+        "items": {
+          "$ref": "#/$defs/SimulationRow"
+        },
+        "title": "Newly Allowed",
+        "type": "array"
+      },
+      "newly_blocked": {
+        "items": {
+          "$ref": "#/$defs/SimulationRow"
+        },
+        "title": "Newly Blocked",
+        "type": "array"
+      },
+      "strictness_delta": {
+        "readOnly": true,
+        "title": "Strictness Delta",
+        "type": "integer"
+      },
+      "unchanged_allowed": {
+        "items": {
+          "$ref": "#/$defs/SimulationRow"
+        },
+        "title": "Unchanged Allowed",
+        "type": "array"
+      },
+      "unchanged_denied": {
+        "items": {
+          "$ref": "#/$defs/SimulationRow"
+        },
+        "title": "Unchanged Denied",
+        "type": "array"
+      }
+    },
+    "required": [
+      "newly_blocked",
+      "newly_allowed",
+      "unchanged_allowed",
+      "unchanged_denied",
+      "strictness_delta",
+      "has_privilege_relaxation"
+    ],
+    "title": "PolicySimulationReport",
+    "type": "object"
+  },
+  "TaintDecision": {
+    "$defs": {
+      "DeclassificationRule": {
+        "additionalProperties": false,
+        "description": "Host approval for direct web content on one exact source and sink pair.",
+        "properties": {
+          "call_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Call Id"
+          },
+          "justification": {
+            "minLength": 1,
+            "title": "Justification",
+            "type": "string"
+          },
+          "label": {
+            "const": "UNTRUSTED_WEB",
+            "default": "UNTRUSTED_WEB",
+            "title": "Label",
+            "type": "string"
+          },
+          "sink_tool": {
+            "minLength": 1,
+            "title": "Sink Tool",
+            "type": "string"
+          },
+          "source_tool": {
+            "minLength": 1,
+            "title": "Source Tool",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source_tool",
+          "sink_tool",
+          "justification"
+        ],
+        "title": "DeclassificationRule",
+        "type": "object"
+      },
+      "TaintLabel": {
+        "enum": [
+          "SECRET",
+          "PII",
+          "UNTRUSTED_WEB",
+          "INTERNAL_REPO",
+          "RESTRICTED_FS"
+        ],
+        "title": "TaintLabel",
+        "type": "string"
+      },
+      "TaintProvenance": {
+        "additionalProperties": false,
+        "properties": {
+          "byte_span": {
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "integer"
+              }
+            ],
+            "title": "Byte Span",
+            "type": "array"
+          },
+          "call_id": {
+            "title": "Call Id",
+            "type": "string"
+          },
+          "label": {
+            "$ref": "#/$defs/TaintLabel"
+          },
+          "source_tool": {
+            "title": "Source Tool",
+            "type": "string"
+          },
+          "token_digest": {
+            "title": "Token Digest",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "source_tool",
+          "call_id",
+          "token_digest",
+          "byte_span"
+        ],
+        "title": "TaintProvenance",
+        "type": "object"
+      }
+    },
+    "$id": "urn:mcp-sandbox-guard:1.1.0:TaintDecision",
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "properties": {
+      "action": {
+        "enum": [
+          "allow",
+          "deny"
+        ],
+        "title": "Action",
+        "type": "string"
+      },
+      "allowed": {
+        "readOnly": true,
+        "title": "Allowed",
+        "type": "boolean"
+      },
+      "declassifications": {
+        "default": [],
+        "items": {
+          "$ref": "#/$defs/DeclassificationRule"
+        },
+        "title": "Declassifications",
+        "type": "array"
+      },
+      "matched_labels": {
+        "items": {
+          "$ref": "#/$defs/TaintLabel"
+        },
+        "title": "Matched Labels",
+        "type": "array"
+      },
+      "matched_provenance": {
+        "items": {
+          "$ref": "#/$defs/TaintProvenance"
+        },
+        "title": "Matched Provenance",
+        "type": "array"
+      },
+      "reason": {
+        "title": "Reason",
+        "type": "string"
+      }
+    },
+    "required": [
+      "action",
+      "matched_labels",
+      "matched_provenance",
+      "reason",
+      "allowed"
+    ],
+    "title": "TaintDecision",
+    "type": "object"
+  }
+}

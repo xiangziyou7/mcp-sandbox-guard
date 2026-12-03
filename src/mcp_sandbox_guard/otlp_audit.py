@@ -6,15 +6,20 @@ from typing import TypeAlias
 from pydantic import JsonValue
 
 from ._benchmark import BenchmarkSuite, Scenario
-from ._core import sha256_canonical
+from ._core import canonical_json, sha256_canonical
 from .delegation import DelegationVerificationReport
 from .mcp_middleware import RpcAuditRecord
 from .policy_firewall import PolicyDecisionReceipt
 from .redactor import FailClosedRedactor
 from .shell_analyzer import ShellScanReport
+from .taint import TaintDecision
 
 AuditRecord: TypeAlias = (
-    PolicyDecisionReceipt | ShellScanReport | RpcAuditRecord | DelegationVerificationReport
+    PolicyDecisionReceipt
+    | ShellScanReport
+    | RpcAuditRecord
+    | DelegationVerificationReport
+    | TaintDecision
 )
 
 
@@ -42,6 +47,7 @@ def _span(
 ) -> dict[str, JsonValue]:
     fields: dict[str, str] = {}
     violations: tuple[str, ...] = ()
+    decision: str
     receipt = record.receipt if isinstance(record, RpcAuditRecord) else record
     if isinstance(receipt, PolicyDecisionReceipt):
         fields.update(policy_sha256=receipt.policy_sha256, request_sha256=receipt.request_sha256)
@@ -55,6 +61,14 @@ def _span(
         fields["policy_sha256"] = record.ruleset_sha256
         fields["request_sha256"] = sha256_canonical(record.normalized_command)
         violations = tuple(f.rule_id for f in record.findings)
+    elif isinstance(record, TaintDecision):
+        kind, decision = "taint", record.action.value
+        fields["labels"] = ",".join(record.matched_labels)
+        fields["provenance"] = ",".join(t.token_digest for t in record.matched_provenance)
+        fields["declassifications"] = canonical_json(
+            [rule.model_dump(mode="json") for rule in record.declassifications]
+        )
+        violations = () if record.allowed else (record.reason,)
     elif isinstance(record, DelegationVerificationReport):
         kind, decision = "delegation", "allow" if record.valid else "deny"
         fields.update(
