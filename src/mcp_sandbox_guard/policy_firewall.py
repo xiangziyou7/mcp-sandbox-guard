@@ -222,6 +222,18 @@ class MCPPolicyFirewall:
             self._tokens, self._cost = tokens, cost
             return None
 
+    def _admit_reviewed(
+        self, request: ToolCallRequest, receipt: PolicyDecisionReceipt
+    ) -> PolicyDecisionReceipt:
+        """Reserve quota after the guard obtains explicit approval for this ASK."""
+        reason = self._admit(request)
+        return receipt.model_copy(
+            update={
+                "decision": Decision.DENY if reason else Decision.ALLOW,
+                "violations": (reason,) if reason else (),
+            }
+        )
+
     def check_call(self, request: ToolCallRequest) -> PolicyDecisionReceipt:
         encoded = canonical_json(request)
         digest = hashlib.sha256(encoded.encode("ascii")).hexdigest()

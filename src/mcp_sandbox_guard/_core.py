@@ -12,6 +12,7 @@ class GuardModel(BaseModel):
 
 
 class Severity(StrEnum):
+    INFO = "info"
     LOW = "low"
     MEDIUM = "medium"
     HIGH = "high"

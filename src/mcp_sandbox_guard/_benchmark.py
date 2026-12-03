@@ -3,13 +3,19 @@
 import hashlib
 import os
 import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from time import monotonic
 
 from ._core import Decision, GuardModel, canonical_json, sha256_canonical
+from .fuzzer import run_security_fuzz
 from .html_report import render_report
+from .mcp_middleware import MCPJsonRpcGuard
 from .policy_firewall import FirewallPolicy, MCPPolicyFirewall, ToolCallRequest, ToolPolicyRule
+from .policy_loader import PolicyEscalationError, diff_policies, load_policy
 from .redactor import MASK, FailClosedRedactor, RedactionPolicy
 from .sandbox_runner import SandboxConfig, SandboxRunner
+from .sarif import render_sarif_json, to_sarif_from_benchmark
 from .shell_analyzer import ShellAnalyzer, extract_inline_scripts, normalize_posix_continuations
 
 
@@ -168,6 +174,87 @@ def _sandbox() -> Scenario:
     )
 
 
+def _inheritance() -> Scenario:
+    with TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        base = root / "base.toml"
+        base.write_text('max_total_tokens = 20\n[[rules]]\ntool = "docs.read"\n', encoding="utf-8")
+        child = root / "child.json"
+        child.write_text('{"extends":"base.toml","max_total_tokens":10}', encoding="utf-8")
+        leaf = root / "leaf.toml"
+        leaf.write_text('extends = "child.json"\nmax_total_tokens = 11\n', encoding="utf-8")
+        parent, restricted = load_policy(base), load_policy(child)
+        blocked = False
+        try:
+            load_policy(leaf)
+        except PolicyEscalationError:
+            blocked = True
+        revised = load_policy(leaf, allow_privilege_expansion=True)
+        diff = diff_policies(parent, restricted)
+        return _scenario(
+            "Policy inheritance and escalation diff",
+            {
+                "inherit-rules": restricted.rules == parent.rules and bool(parent.rules),
+                "lower-cap": restricted.max_total_tokens == 10 and len(diff.restrictions) == 1,
+                "attenuation": not diff.is_escalation and blocked,
+                "explicit-expansion": diff_policies(restricted, revised).is_escalation,
+            },
+        )
+
+
+def _middleware() -> Scenario:
+    policy = FirewallPolicy(
+        rules=(ToolPolicyRule(tool="read"), ToolPolicyRule(tool="review", decision=Decision.ASK))
+    )
+    guard = MCPJsonRpcGuard(MCPPolicyFirewall(policy))
+    dispatched: list[str] = []
+
+    def handler(name: str, arguments: object) -> object:
+        dispatched.append(name)
+        return {"content": [{"type": "text", "text": "Bearer sample"}]}
+
+    lines = (
+        canonical_json(
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {"name": name, "arguments": {}},
+            }
+        )
+        for name in ("read", "review", "unknown")
+    )
+    allow, ask, deny = guard.guard_ndjson_stream(lines, handler)
+    return _scenario(
+        "MCP JSON-RPC 2.0 guard middleware",
+        {
+            "allow-and-scrub": allow.status == "allow"
+            and MASK in canonical_json(allow.response)
+            and "sample" not in canonical_json(allow.response),
+            "approval-required": ask.status == "ask",
+            "deny": deny.status == "deny" and deny.receipt is not None,
+            "dispatch": dispatched == ["read"],
+            "frame-validation": next(guard.guard_ndjson_stream(["{}"])).status == "invalid",
+        },
+    )
+
+
+def _exports() -> Scenario:
+    sample = BenchmarkSuite(scenarios=(_scenario("offline", {"Bearer sample": False}),))
+    sarif = render_sarif_json(sample)
+    fuzz = run_security_fuzz(2026, 8)
+    return _scenario(
+        "SARIF 2.1.0 & invariant fuzzing",
+        {
+            "schema-version": '"version":"2.1.0"' in sarif,
+            "export-redaction": MASK in sarif and "Bearer sample" not in sarif,
+            "canonical-export": sarif == render_sarif_json(to_sarif_from_benchmark(sample)),
+            "invariants": fuzz.passed and fuzz.checks_run == 24,
+            "replay": fuzz.sha256 == run_security_fuzz(2026, 8).sha256,
+        },
+    )
+
+
 def run_benchmark() -> BenchmarkSuite:
     scenarios = (_shell(), _redaction(), _firewall(), _sandbox())
     fixture = BenchmarkSuite(
@@ -186,4 +273,4 @@ def run_benchmark() -> BenchmarkSuite:
             == hashlib.sha256(repeated.encode()).digest(),
         },
     )
-    return BenchmarkSuite(scenarios=(*scenarios, audit))
+    return BenchmarkSuite(scenarios=(*scenarios, audit, _inheritance(), _middleware(), _exports()))

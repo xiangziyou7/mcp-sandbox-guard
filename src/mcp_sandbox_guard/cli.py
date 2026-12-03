@@ -4,13 +4,20 @@ import argparse
 import json
 import sys
 from collections.abc import Sequence
+from contextlib import ExitStack
+from io import BytesIO
 from pathlib import Path
+from typing import BinaryIO
 
 from ._benchmark import run_benchmark
 from ._core import Decision, canonical_json
+from .fuzzer import run_security_fuzz
 from .html_report import render_report
+from .mcp_middleware import _DEFAULT_LIMIT, MCPJsonRpcGuard, _bounded_lines, _decode
 from .policy_firewall import FirewallPolicy, MCPPolicyFirewall, ToolCallRequest
+from .policy_loader import diff_policies, load_policy
 from .redactor import FailClosedRedactor
+from .sarif import render_sarif_json
 from .shell_analyzer import ShellAnalyzer
 
 
@@ -18,6 +25,56 @@ def _json_input(source: str) -> bytes:
     if source.lstrip().startswith("{"):
         return source.encode("utf-8")
     return Path(source).read_bytes()
+
+
+def _policy(source: str) -> FirewallPolicy:
+    if source.lstrip().startswith("{"):
+        return FirewallPolicy.model_validate_json(source)
+    if Path(source).suffix.lower() in (".json", ".toml"):
+        return load_policy(source)
+    # v0.1 accepted flat JSON policies with any filename.
+    return FirewallPolicy.model_validate_json(Path(source).read_bytes())
+
+
+def _guard_rpc(source: str, policy: FirewallPolicy, out: Path | None, as_json: bool) -> int:
+    guard = MCPJsonRpcGuard(MCPPolicyFirewall(policy))
+    with ExitStack() as stack:
+        stream: BinaryIO
+        if source.lstrip().startswith(("{", "[")):
+            stream = stack.enter_context(BytesIO(source.encode("utf-8")))
+        else:
+            path = Path(source)
+            if out and out.exists() and path.samefile(out):
+                raise ValueError("Input and output must be distinct")
+            stream = stack.enter_context(path.open("rb"))
+        # A single pretty-printed JSON document and a one-line transcript are equivalent.
+        prefix = stream.read(_DEFAULT_LIMIT + 1)
+        if not prefix:
+            raise ValueError("Empty JSON-RPC input")
+        try:
+            if len(prefix) > _DEFAULT_LIMIT:
+                raise ValueError("Read as bounded NDJSON")
+            _decode(prefix)
+        except (ValueError, RecursionError):
+            stream.seek(0)
+            lines = _bounded_lines(stream, _DEFAULT_LIMIT)
+        else:
+            lines = iter((prefix,))
+        target = (
+            stack.enter_context(out.open("w", encoding="utf-8", newline="\n"))
+            if out
+            else sys.stdout
+        )
+        code = 0
+        for audit in guard.guard_ndjson_stream(lines):
+            code = max(
+                code, 2 if audit.status in ("invalid", "error") else int(audit.status != "allow")
+            )
+            print(
+                canonical_json(audit) if as_json or out else f"{audit.line} {audit.status}",
+                file=target,
+            )
+        return code
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -32,20 +89,59 @@ def main(argv: Sequence[str] | None = None) -> int:
     redact.add_argument("--out", type=Path)
     redact.add_argument("--check", action="store_true")
     call = commands.add_parser("check-call")
-    call.add_argument("--policy", required=True, help="policy JSON object or file")
+    call.add_argument("--policy", required=True, help="inline JSON or a JSON/TOML policy file")
     call.add_argument("--request", required=True, help="request JSON object or file")
     call.add_argument("--json", action="store_true")
     bench = commands.add_parser("benchmark")
     bench.add_argument("--check", action="store_true")
     bench.add_argument("--json", action="store_true")
+    for subcommand in (scan, call, bench):
+        subcommand.add_argument("--sarif", type=Path)
+    diff = commands.add_parser("diff-policy")
+    diff.add_argument("--base", type=Path, required=True)
+    diff.add_argument("--candidate", type=Path, required=True)
+    diff.add_argument("--allow-escalation", action="store_true")
+    diff.add_argument("--json", action="store_true")
+    rpc = commands.add_parser("guard-rpc")
+    rpc.add_argument("--policy", required=True)
+    rpc.add_argument("--input", required=True)
+    rpc.add_argument("--out", type=Path)
+    rpc.add_argument("--json", action="store_true")
+    fuzz = commands.add_parser("fuzz")
+    fuzz.add_argument("--seed", type=int, default=2026)
+    fuzz.add_argument("--iterations", type=int, default=150)
+    fuzz.add_argument("--json", action="store_true")
     report = commands.add_parser("report")
     report.add_argument("--from-benchmark", action="store_true", required=True)
     report.add_argument("--out", type=Path, required=True)
     args = parser.parse_args(argv)
     redactor = FailClosedRedactor()
     try:
+        if args.command == "diff-policy":
+            changes = diff_policies(
+                load_policy(args.base, allow_privilege_expansion=True),
+                load_policy(args.candidate, allow_privilege_expansion=True),
+            )
+            print(
+                canonical_json(redactor.redact_value(changes.model_dump(mode="json")))
+                if args.json
+                else changes.summary()
+            )
+            return int(changes.is_escalation and not args.allow_escalation)
+        if args.command == "guard-rpc":
+            return _guard_rpc(args.input, _policy(args.policy), args.out, args.json)
+        if args.command == "fuzz":
+            findings = run_security_fuzz(args.seed, args.iterations)
+            print(
+                canonical_json(findings)
+                if args.json
+                else f"{findings.checks_run} checks, {len(findings.failures)} failures\nFuzz SHA-256 {findings.sha256}"
+            )
+            return int(not findings.passed)
         if args.command == "scan-shell":
             scan_result = ShellAnalyzer().scan(args.code, language=args.language)
+            if args.sarif:
+                args.sarif.write_bytes(render_sarif_json(scan_result).encode("utf-8"))
             print(
                 canonical_json(redactor.redact_value(scan_result.model_dump(mode="json")))
                 if args.json
@@ -71,12 +167,16 @@ def main(argv: Sequence[str] | None = None) -> int:
                 sys.stdout.write(output)
             return int(args.check and changed)
         if args.command == "check-call":
-            policy = FirewallPolicy.model_validate_json(_json_input(args.policy))
+            policy = _policy(args.policy)
             request = ToolCallRequest.model_validate_json(_json_input(args.request))
             receipt = MCPPolicyFirewall(policy).check_call(request)
+            if args.sarif:
+                args.sarif.write_bytes(render_sarif_json(receipt).encode("utf-8"))
             print(canonical_json(receipt) if args.json else receipt.decision.value)
             return int(receipt.decision != Decision.ALLOW)
         suite = run_benchmark()
+        if args.command == "benchmark" and args.sarif:
+            args.sarif.write_bytes(render_sarif_json(suite).encode("utf-8"))
         if args.command == "report":
             args.out.write_bytes(render_report(suite).encode("utf-8"))
         elif args.json:

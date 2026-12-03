@@ -2,7 +2,7 @@
 
 [简体中文](README_zh.md)
 
-An offline policy firewall for agents that call Model Context Protocol (MCP) tools. A host can authorize a call, bound a local process, and scrub the result before returning it to the model. Version 0.1.0 runs on Python 3.11 or later with Pydantic 2.7 through 2.x as its only runtime dependency.
+An offline policy firewall for agents that call Model Context Protocol (MCP) tools. A host can authorize a call, bound a local process, and scrub the result before returning it to the model. Version 0.2.0 runs on Python 3.11 or later with Pydantic 2.7 through 2.x as its only runtime dependency.
 
 ## Try a guarded call
 
@@ -57,9 +57,55 @@ mcp-guard report --from-benchmark --out audit.html
 
 Status 0 indicates success. Status 1 signals a denied or review-required call, sensitive input in redaction check mode, or a failed benchmark check. Status 2 signals invalid input or execution failure. Each CLI invocation starts a fresh accounting scope. HTML reports contain inline SVG and work offline.
 
+## Policy inheritance and review
+
+`load_policy(path)` reads TOML and JSON. Set `extends = "base.json"` in TOML, or `"extends": "base.toml"` in JSON. Each reference is relative to its declaring file and must resolve within the entry file's directory. Chains support up to eight parent links. An omitted field inherits its value. A supplied list replaces the entire parent list, including `rules`. Policy roots retain their working-directory semantics.
+
+The loader compares each child against its immediate parent. A new tool, wider filesystem or network scope, relaxed decision, removed field check or higher cap raises `PolicyEscalationError`. Trusted callers can set `allow_privilege_expansion=True`. For example, a child of the example policy can set only `extends = "policy.toml"` and `max_total_tokens = 250` on separate lines.
+
+`diff_policies(base, candidate)` returns ordered escalations and restrictions, a summary and a SHA-256 fingerprint. The CLI compares the two effective policies, including inherited values. Status 1 flags an expansion. `--allow-escalation` preserves the findings and returns status 0.
+
+## Offline RPC, SARIF and fuzzing
+
+Pass a shared firewall to `MCPJsonRpcGuard`. Call `guard.handle(frame, handler)` to dispatch a tool or lifecycle method. The handler receives the tool or method name and its arguments. Omit the handler for a dry run. A tool request requires an ID, a name and an arguments object. The default lifecycle allowlist contains `initialize`, `notifications/initialized`, `ping` and `tools/list`. A valid lifecycle notification has no wire response.
+
+DENY returns error `-32001`. ASK returns `-32002` unless the host's `approval_callback(receipt)` returns exactly `True` and admission succeeds. Approved calls share the rate limit. RPC frames carry no trusted token or cost estimates. Use the host-side `ToolCallRequest` API for priced admission. The guard verifies redaction of backend payloads, including nested content blocks. Handler errors produce a generic internal error.
+
+`guard.guard_ndjson_stream(lines, handler, max_line_bytes=...)` yields one audit record per line with a status, response and optional tool receipt. The default limit is 1 MiB, including the line ending. The CLI accepts one JSON object or an NDJSON transcript. `--json` and `--out` emit one JSON audit record per frame. An invalid frame gives the transcript exit status 2, even if other frames were denied.
+
+`--sarif` writes a local SARIF 2.1.0 file with sorted rules and findings. Shell findings carry severity, policy findings carry violation codes, and benchmark failures identify the affected check. A clean run has an empty results list. The exporters scrub findings and verify the redaction contract. The seeded fuzzer exercises the shell parser on synthetic text, checks redaction twice and verifies that rejected calls leave quota available.
+
+```console
+mcp-guard diff-policy --base examples/policy.json --candidate examples/policy.toml --json
+mcp-guard guard-rpc --policy examples/policy.toml --input examples/rpc_call.json --json
+mcp-guard fuzz --seed 2026 --iterations 200 --json
+mcp-guard scan-shell --code "git status" --sarif shell.sarif
+mcp-guard check-call --policy examples/policy.toml --request examples/request.json --sarif call.sarif
+mcp-guard benchmark --check --sarif benchmark.sarif
+```
+
+## Composite GitHub Action
+
+In a checkout of this repository, the action runs the benchmark and accepts either or both optional file pairs. The SARIF file contains call findings when a request is supplied and benchmark findings otherwise. Uploading the file is a separate workflow step.
+
+```yaml
+steps:
+  - uses: actions/checkout@v4
+  - uses: actions/setup-python@v5
+    with:
+      python-version: "3.12"
+  - uses: ./
+    with:
+      policy: examples/policy.toml
+      request: examples/request.json
+      base-policy: examples/policy.json
+      candidate-policy: examples/policy.toml
+      sarif: guard.sarif
+```
+
 ## Offline benchmark
 
-The five scenarios run 41 checks on synthetic inputs. The shell corpus allowed all four development commands. The firewall allowed both compliant calls. All seven redaction fixtures remained stable on a second pass. The stress checks exercise 10,000 options or continuations and runs of 50,000 backslashes. The suite hashes case names and pass states so machine speed does not change a passing digest.
+The eight scenarios run 55 checks on synthetic inputs. The shell corpus allowed all four development commands. The firewall allowed both compliant calls. All seven redaction fixtures remained stable on a second pass. The stress checks exercise 10,000 options or continuations and runs of 50,000 backslashes. The suite hashes case names and pass states so machine speed does not change a passing digest.
 
 ```text
 Shell static analysis | 13/13
@@ -67,7 +113,10 @@ Credential redaction | 8/8
 MCP policy firewall | 10/10
 Sandbox execution | 5/5
 HTML audit report | 5/5
-Suite SHA-256 d145549b375b54c73c57048bc847d56cabdf00ec529f9e26ecfbda991b91eb18
+Policy inheritance and escalation diff | 4/4
+MCP JSON-RPC 2.0 guard middleware | 5/5
+SARIF 2.1.0 & invariant fuzzing | 5/5
+Suite SHA-256 9e136a31bf43e23889b6af55bb11afa4314bfb89a6c0dc184c5b14675175a6c7
 ```
 
 Run the same checks as CI after installing the development tools. The test suite verifies this summary in both languages.

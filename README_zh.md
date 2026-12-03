@@ -2,7 +2,7 @@
 
 [English](README.md)
 
-面向智能体宿主的离线 MCP 工具调用防火墙。宿主可以在分派工具前检查请求，限制本地进程的运行时间和输出字节数，并在结果返回模型前清理凭据。v0.1.0 支持 Python 3.11 及以上版本，唯一运行时依赖为 Pydantic 2.7 至 2.x。
+面向智能体宿主的离线 MCP 工具调用防火墙。宿主可以在分派工具前检查请求，限制本地进程的运行时间和输出字节数，并在结果返回模型前清理凭据。v0.2.0 支持 Python 3.11 及以上版本，唯一运行时依赖为 Pydantic 2.7 至 2.x。
 
 ## 运行示例
 
@@ -57,9 +57,55 @@ mcp-guard report --from-benchmark --out audit.html
 
 退出码 0 表示成功。退出码 1 表示请求被拒绝、需要审批、脱敏检查发现敏感输入或基准检查未通过。退出码 2 表示输入或执行出错。每次启动 CLI 均创建独立的计费范围。HTML 报告使用内联 SVG，支持离线打开。
 
+## 策略继承与权限审查
+
+`load_policy(path)` 支持 TOML 和 JSON。TOML 使用 `extends = "base.json"`，JSON 使用 `"extends": "base.toml"`。引用相对于声明它的文件解析，解析后的文件须在入口文件所在目录内。最多可继承八层父策略。省略字段会继承父值，显式提供的列表会完整替换父列表，包括工具规则 `rules`。策略中的相对允许目录沿用工作目录语义。
+
+加载器逐层比较子策略与直接父策略。新增工具、扩大文件或网络范围、放宽决定、移除字段检查或提高配额会触发 `PolicyEscalationError`。可信调用方可显式传入 `allow_privilege_expansion=True`。例如，示例策略的子文件可以只写两行，分别为 `extends = "policy.toml"` 和 `max_total_tokens = 250`。
+
+`diff_policies(base, candidate)` 返回排序后的扩权与收紧记录、摘要及 SHA-256 指纹。命令行比较两份策略继承后的有效权限，发现扩权时返回 1。`--allow-escalation` 保留差异记录并返回 0。
+
+## 离线 RPC、SARIF 与模糊测试
+
+将共享的防火墙传给 `MCPJsonRpcGuard`，再调用 `guard.handle(frame, handler)`。处理函数接收工具名或生命周期方法名及其参数。省略处理函数即可试运行。工具请求须包含 ID、工具名和参数对象。默认允许的生命周期方法为 `initialize`、`notifications/initialized`、`ping` 和 `tools/list`。有效的生命周期通知无需返回协议响应。
+
+拒绝调用返回错误 `-32001`。需要审批的调用返回 `-32002`，只有宿主的 `approval_callback(receipt)` 明确返回 `True` 且配额允许时才会放行。审批通过的调用共用速率配额。RPC 帧不提供可信的 Token 和费用估计值，需要计价时由宿主使用 `ToolCallRequest` 接口。防火墙会脱敏并核验后端输出和嵌套内容块，处理函数异常会转换为通用内部错误。
+
+`guard.guard_ndjson_stream(lines, handler, max_line_bytes=...)` 逐行返回审计记录，包含状态、响应和可选的工具回执。每行默认上限为 1 MiB，包含行末换行符。命令行支持单个 JSON 对象和 NDJSON 记录流。`--json` 和 `--out` 每帧输出一行 JSON 审计记录。出现无效帧时，整个命令返回 2。
+
+`--sarif` 在本地写入 SARIF 2.1.0 文件，按确定顺序列出规则和发现。Shell 发现记录严重程度，策略发现记录违规代码，基准失败记录具体检查项。全部通过时，结果列表为空。导出前会脱敏并验证输出。指定种子的模糊测试使用合成文本检查 Shell 解析器、二次脱敏的一致性，以及拒绝调用后仍可使用的配额。
+
+```console
+mcp-guard diff-policy --base examples/policy.json --candidate examples/policy.toml --json
+mcp-guard guard-rpc --policy examples/policy.toml --input examples/rpc_call.json --json
+mcp-guard fuzz --seed 2026 --iterations 200 --json
+mcp-guard scan-shell --code "git status" --sarif shell.sarif
+mcp-guard check-call --policy examples/policy.toml --request examples/request.json --sarif call.sarif
+mcp-guard benchmark --check --sarif benchmark.sarif
+```
+
+## GitHub 组合 Action
+
+在本仓库的检出目录中，以下 Action 运行基准检查。工具调用与策略比较各接受一对可选文件。提供工具请求时，SARIF 文件记录调用发现；仅运行基准时，文件记录基准发现。如需上传，须在工作流中另设步骤。
+
+```yaml
+steps:
+  - uses: actions/checkout@v4
+  - uses: actions/setup-python@v5
+    with:
+      python-version: "3.12"
+  - uses: ./
+    with:
+      policy: examples/policy.toml
+      request: examples/request.json
+      base-policy: examples/policy.json
+      candidate-policy: examples/policy.toml
+      sarif: guard.sarif
+```
+
 ## 离线基准
 
-五个场景共 41 项检查。Shell 放行了全部四条开发命令，防火墙放行了两条合规请求，七个脱敏样本二次处理均保持稳定。压力样本包含一万个选项或续行符，以及连续五万个反斜杠。摘要覆盖检查项名称与通过状态，机器速度不会改变通过时的摘要。
+八个场景共 55 项检查。Shell 放行了全部四条开发命令，防火墙放行了两条合规请求，七个脱敏样本二次处理均保持稳定。压力样本包含一万个选项或续行符，以及连续五万个反斜杠。摘要覆盖检查项名称与通过状态，机器速度不会改变通过时的摘要。
 
 ```text
 Shell static analysis | 13/13
@@ -67,7 +113,10 @@ Credential redaction | 8/8
 MCP policy firewall | 10/10
 Sandbox execution | 5/5
 HTML audit report | 5/5
-Suite SHA-256 d145549b375b54c73c57048bc847d56cabdf00ec529f9e26ecfbda991b91eb18
+Policy inheritance and escalation diff | 4/4
+MCP JSON-RPC 2.0 guard middleware | 5/5
+SARIF 2.1.0 & invariant fuzzing | 5/5
+Suite SHA-256 9e136a31bf43e23889b6af55bb11afa4314bfb89a6c0dc184c5b14675175a6c7
 ```
 
 安装开发工具后，可运行与 CI 相同的检查。测试会对照实际输出核验两份 README 的基准摘要。
