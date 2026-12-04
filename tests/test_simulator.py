@@ -258,12 +258,15 @@ def test_versioned_schema_export(tmp_path):
     assert hashlib.sha256(frozen.read_bytes()).hexdigest() == (
         "5c9b35297d5944e3aeca2766261c3326a4e0afdfc8bbf68e4b1691a3a64fb79d"
     )
-    assert export_artifact_schemas() == json.loads(frozen.read_bytes())
-    assert msg_main(["export-schemas", "--out-dir", str(tmp_path)]) == 0
+    original = export_artifact_schemas("1.0.0")
+    assert original == json.loads(frozen.read_bytes())
+    assert (
+        msg_main(["export-schemas", "--out-dir", str(tmp_path), "--artifact-version", "1.1.0"]) == 0
+    )
     manifest = json.loads((tmp_path / "index.json").read_bytes())
     assert manifest["schema_version"] == "1.1.0" and len(manifest["schemas"]) == 10
     new = export_artifact_schemas("1.1.0")
-    assert new.keys() - export_artifact_schemas().keys() == {
+    assert new.keys() - original.keys() == {
         "PolicySimulationReport",
         "TaintDecision",
     }
@@ -271,4 +274,4 @@ def test_versioned_schema_export(tmp_path):
         data = (tmp_path / name).read_bytes()
         assert hashlib.sha256(data).hexdigest() == digest
         assert json.loads(data) == new[name.removesuffix(".schema.json")]
-    assert all(new[name] == schema for name, schema in export_artifact_schemas().items())
+    assert all(new[name] == schema for name, schema in original.items())

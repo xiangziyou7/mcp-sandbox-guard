@@ -10,7 +10,6 @@ from mcp_sandbox_guard import (
     Severity,
     ShellAnalyzer,
     ShellRule,
-    ToolCallRequest,
     __version__,
     assert_redacted,
     canonical_json,
@@ -22,6 +21,7 @@ from mcp_sandbox_guard import (
 )
 from mcp_sandbox_guard._benchmark import BenchmarkSuite, Check, Scenario
 from mcp_sandbox_guard.cli import main
+from mcp_sandbox_guard.policy_firewall import ToolCallRequest
 
 
 @pytest.mark.parametrize(

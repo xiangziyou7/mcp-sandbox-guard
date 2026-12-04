@@ -1,4 +1,4 @@
-# MCP Sandbox Guard v1.2.0
+# MCP Sandbox Guard v1.3.0
 
 ## Admission and execution boundary
 
@@ -87,13 +87,21 @@ Hosts are lowercased and lose one terminal dot. With non-ASCII hosts enabled the
 
 Any denied or malformed supplied IP rejects the destination. Decisions contain the original URL and sorted unique reason codes. The SHA-256 covers the canonical decision fields excluding the digest itself. Treat the receipt as sensitive when the URL contains credentials or query parameters. The evaluator opens no sockets. The transport owns DNS resolution, binds its connection to a checked address and repeats the evaluation on redirects.
 
+### Signed ASK approvals
+
+The host constructs `ask_approval.ToolCallRequest` from the pending call and pins the effective policy digest. Each HMAC-SHA-256 signature binds the session, tool, canonical argument digest, policy digest, approval ID, nonce, reason, validity window, signing time, key ID, person and role. The host supplies the trusted key map and quorum policy independently of the envelope. Verification checks the half-open validity window, TTL, revocations, distinct approvers and required roles. The host dispatches the exact verified call only after receiving an approved result.
+
+Services using the Python API share one `SingleUseNonceRegistry` across their verification calls. The registry claims both the session/nonce pair and approval ID under one lock. Failed verification leaves both available. In-memory claims live until explicit expiry cleanup or process exit.
+
+The standalone CLI stores SHA-256 fingerprints of the two identifiers in a per-user SQLite database at `~/.mcp-sandbox-guard/approval-replay.sqlite3`. A single insert with two uniqueness constraints claims both identifiers. A second process contending for either claim receives a replay finding. The verifier emits success after commit. The database retains claims across restarts and historical verification timestamps. Protect the verifier's home directory and use the same replay store for calls in one trust domain.
+
 ### OTLP and schema bundles
 
 OTLP JSON projects decisions onto fixed attribute names. Available policy and request digests, the decision, and sorted unique violation codes are exported. RPC records inherit receipt digests when present. Shell spans fingerprint the normalized command and use the ruleset digest. All attribute strings undergo redaction and contract verification. The status enum uses 1 for ALLOW and 2 for a denial, pending approval or error. Caller-supplied unsigned 64-bit nanosecond times are encoded as decimal strings. IDs derive from canonical sanitized span data, timestamps and the record's ordinal. The bundle checksum covers the canonical UTF-8 document exactly as written to disk.
 
 The v1.1.0 bundle combines the eight frozen v1.0.0 serialization schemas with TaintDecision and PolicySimulationReport. Each schema keeps its original versioned URN and Draft 2020-12 dialect. The index hashes the exact UTF-8 bytes of each file including its final LF. The writer stages the files and publishes the index last. Consumers verify those hashes when reading during an update. Use separate directories for different export versions.
 
-`msg export-schemas` defaults to v1.1.0 and ten artifacts. Python schema calls and the `mcp-guard` schema and benchmark OTLP exporters default to v1.0.0. Select v1.2.0 with the Python `version` argument or the exporters' `--artifact-version` option to include `sanitization_report` and `egress_decision`. The current benchmark and HTML scorecard cover fourteen scenarios. Versioned benchmark OTLP export retains the ten- and twelve-scenario suites for earlier versions.
+Python and both CLI schema exporters default to the 16-artifact v1.3.0 bundle. It adds `ApprovalQuorumPolicy`, `ToolCallRequest`, `ApprovalEnvelope` and `ApprovalVerificationResult` to the twelve v1.2.0 schemas. Select an earlier bundle with the Python `version` argument or the CLI's `--artifact-version`. The benchmark and HTML report cover 16 scenarios. Benchmark OTLP export selects 10, 12, 14 or 16 scenarios by artifact version. Its historical defaults are v1.0.0 for `mcp-guard` and v1.1.0 for `msg`.
 
 ## CLI status
 

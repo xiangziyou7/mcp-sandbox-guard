@@ -9,11 +9,11 @@ from tempfile import TemporaryDirectory
 from ._core import canonical_json
 
 SCHEMA_VERSION = "1.0.0"
-LATEST_SCHEMA_VERSION = "1.2.0"
-SCHEMA_VERSIONS = (SCHEMA_VERSION, "1.1.0", LATEST_SCHEMA_VERSION)
+LATEST_SCHEMA_VERSION = "1.3.0"
+SCHEMA_VERSIONS = (SCHEMA_VERSION, "1.1.0", "1.2.0", LATEST_SCHEMA_VERSION)
 
 
-def export_artifact_schemas(version: str = SCHEMA_VERSION) -> dict[str, dict[str, object]]:
+def export_artifact_schemas(version: str = LATEST_SCHEMA_VERSION) -> dict[str, dict[str, object]]:
     """Load a fresh copy of the release schemas, independent of the Pydantic version."""
     if version not in SCHEMA_VERSIONS:
         raise ValueError("Unsupported artifact schema version")
@@ -26,7 +26,9 @@ def export_artifact_schemas(version: str = SCHEMA_VERSION) -> dict[str, dict[str
     return schemas
 
 
-def write_schema_bundle(out_dir: str | Path, version: str = SCHEMA_VERSION) -> dict[str, object]:
+def write_schema_bundle(
+    out_dir: str | Path, version: str = LATEST_SCHEMA_VERSION
+) -> dict[str, object]:
     directory = Path(out_dir)
     directory.mkdir(parents=True, exist_ok=True)
     checksums = {}

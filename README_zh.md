@@ -2,7 +2,7 @@
 
 [English](README.md)
 
-面向智能体宿主的离线 MCP 工具调用防火墙。宿主可以在分派工具前检查请求，限制本地进程的运行时间和输出字节数，并在结果返回模型前清理凭据。v1.2.0 支持 Python 3.11 及以上版本，唯一运行时依赖为 Pydantic 2.7 至 2.x。
+面向智能体宿主的离线 MCP 工具调用防火墙。宿主可以在分派工具前检查请求，限制本地进程的运行时间和输出字节数，并在结果返回模型前清理凭据。v1.3.0 支持 Python 3.11 及以上版本，唯一运行时依赖为 Pydantic 2.7 至 2.x。
 
 ## 运行示例
 
@@ -18,7 +18,7 @@ python examples/guarded_call.py
 
 ```python
 from mcp_sandbox_guard import (
-    Decision, FirewallPolicy, MCPPolicyFirewall, ToolCallRequest, ToolPolicyRule,
+    Decision, FirewallPolicy, MCPPolicyFirewall, FirewallToolCallRequest, ToolPolicyRule,
 )
 
 firewall = MCPPolicyFirewall(FirewallPolicy(
@@ -26,7 +26,7 @@ firewall = MCPPolicyFirewall(FirewallPolicy(
     allowed_roots=("examples",),
     max_total_tokens=1000,
 ))
-receipt = firewall.check_call(ToolCallRequest(
+receipt = firewall.check_call(FirewallToolCallRequest(
     tool="docs.read", arguments={"path": "request.json"}, tokens=16,
 ))
 if receipt.decision == Decision.ALLOW:
@@ -69,7 +69,7 @@ mcp-guard report --from-benchmark --out audit.html
 
 将共享的防火墙传给 `MCPJsonRpcGuard`，再调用 `guard.handle(frame, handler)`。处理函数接收工具名或生命周期方法名及其参数。省略处理函数即可试运行。工具请求须包含 ID、工具名和参数对象。默认允许的生命周期方法为 `initialize`、`notifications/initialized`、`ping` 和 `tools/list`。有效的生命周期通知无需返回协议响应。
 
-拒绝调用返回错误 `-32001`。需要审批的调用返回 `-32002`，只有宿主的 `approval_callback(receipt)` 明确返回 `True` 且配额允许时才会放行。审批通过的调用共用速率配额。RPC 帧不提供可信的 Token 和费用估计值，需要计价时由宿主使用 `ToolCallRequest` 接口。防火墙会脱敏并核验后端输出和嵌套内容块，处理函数异常会转换为通用内部错误。
+拒绝调用返回错误 `-32001`。需要审批的调用返回 `-32002`，只有宿主的 `approval_callback(receipt)` 明确返回 `True` 且配额允许时才会放行。审批通过的调用共用速率配额。RPC 帧不提供可信的 Token 和费用估计值，需要计价时由宿主使用 `FirewallToolCallRequest` 接口。防火墙会脱敏并核验后端输出和嵌套内容块，处理函数异常会转换为通用内部错误。
 
 `guard.guard_ndjson_stream(lines, handler, max_line_bytes=...)` 逐行返回审计记录，包含状态、响应和可选的工具回执。每行默认上限为 1 MiB，包含行末换行符。命令行支持单个 JSON 对象和 NDJSON 记录流。`--json` 和 `--out` 每帧输出一行 JSON 审计记录。出现无效帧时，整个命令返回 2。
 
@@ -91,10 +91,10 @@ mcp-guard benchmark --check --sarif benchmark.sarif
 ```console
 msg check-taint --events examples/taint.jsonl --request '{"tool":"shell","arguments":{"command":"git status"}}' --json
 msg simulate-policy --events examples/replay.jsonl --baseline examples/policy.toml --candidate examples/policy.json --fail-on-relaxation --json
-msg export-schemas --out-dir schemas-1.1
+msg export-schemas --artifact-version 1.1.0 --out-dir schemas-1.1
 ```
 
-第一条命令返回 1，原因是 Shell 参数复制了网页响应。回放报告用行号定位决策，分别列出新增拒绝、新增放行及两类未变结果。发布门禁也会报告从拒绝变为允许申请审批的调用。旧版 schema 导出 API 默认提供八份冻结文件，新入口提供十份。事件字段、字节偏移和解分类规则见架构说明。
+第一条命令返回 1，原因是 Shell 参数复制了网页响应。回放报告用行号定位决策，分别列出新增拒绝、新增放行及两类未变结果。发布门禁也会报告从拒绝变为允许申请审批的调用。显式选择 v1.1.0 可导出十份 schema。事件字段、字节偏移和解分类规则见架构说明。
 
 ## 委托、流式脱敏与审计导出
 
@@ -144,9 +144,22 @@ msg export-schemas --artifact-version 1.2.0 --out-dir schemas-1.2
 
 两个检查命令都输出规范 JSON。返回码 1 表示正文已隔离或目的地被拒绝。显式选择 v1.2.0 可导出 12 份 schema，其中包括 `sanitization_report` 和 `egress_decision`。
 
+## ASK 签名审批
+
+顶层 `ToolCallRequest` 现在表示审批请求。防火墙调用方可改用顶层 `FirewallToolCallRequest`，也可以从 `mcp_sandbox_guard.policy_firewall` 导入原类型。宿主用待执行调用的会话、工具名、实际参数和生效策略摘要构造审批请求。每位审批人对同一份有时限的审批信封签名，宿主在执行前用可信密钥和角色策略验签。
+
+```console
+mcp-guard verify-approval --request request.json --envelope signed.json --keys keys.json --policy quorum.json --now-s 120 --json
+mcp-guard export-schemas --out-dir schemas-1.3
+```
+
+示例中的 120 是测试时间戳，实际调用时由宿主提供可信的当前秒数。四份输入均可使用 JSON 对象或文件名。密钥文件以密钥 ID 为键，每条记录含 `approver_id`、`role` 和 `secret_hex`，其中密钥解码后至少 16 字节。密钥文件由验签方保管。双人分角色审批的策略示例为 `{"min_approvals":2,"required_roles":["operations","security"]}`。
+
+返回 0 表示验签成功且审批已消费，返回 1 的回执含拒绝原因，输入或存储错误返回 2。同一用户主目录下的 CLI 进程共享防重放记录。Python 宿主在连续调用 `verify_ask_approval` 时传入同一个 `SingleUseNonceRegistry`。v1.3.0 默认导出 16 份 schema。
+
 ## 离线基准
 
-十四个场景共 96 项检查。文本样本覆盖六类发现、正常文档，以及输入从 16 KiB 增长至 64 KiB 时的耗时变化。出站样本覆盖 URL 和解析地址的拒绝规则，以及三个应放行的 HTTPS 地址。摘要覆盖检查项名称与通过状态。离线 HTML 报告逐行展示各场景结果。
+十六个场景共 103 项检查。审批场景覆盖双角色签署、两种标识的重放、参数替换、角色冒用和重复签署。文本样本覆盖六类发现、正常文档，以及输入从 16 KiB 增长至 64 KiB 时的耗时变化。出站样本覆盖 URL 和解析地址的拒绝规则，以及三个应放行的 HTTPS 地址。摘要覆盖检查项名称与通过状态。离线 HTML 报告逐行展示各场景结果。
 
 ```text
 Shell static analysis | 13/13
@@ -163,7 +176,9 @@ Information-flow taint exfiltration & untrusted-to-shell escalation guard | 5/5
 Offline policy simulation & privilege-relaxation detection | 5/5
 S13_tool_output_text_normalizer | 9/9
 S14_outbound_url_allowlist_evaluator | 14/14
-Suite SHA-256 f939f88f54e61a0164ad6a1d208deadcd0dc4bfb2e167c2b877697db4d4a6b1f
+Signed ASK approval quorum and replay | 4/4
+Signed ASK request and signer integrity | 3/3
+Suite SHA-256 7b429574fb99926d8926bbb1945b5ded91cd91c94ad7a88b085dc09785fe7228
 ```
 
 安装开发工具后，可运行与 CI 相同的检查。测试会对照实际输出核验两份 README 的基准摘要。

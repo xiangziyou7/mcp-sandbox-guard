@@ -19,15 +19,17 @@ jobs:
       - run: python -m pip install --no-deps --no-build-isolation .
       - run: python -m pytest -p no:cacheprovider -q
       - run: ruff check src tests benchmarks
+      - run: ruff format --check src tests benchmarks
       - run: mypy --strict src
       - shell: bash
         run: |
           set -euo pipefail
           python benchmarks/run_bench.py --check > script-benchmark.txt
           msg benchmark --check > cli-benchmark.txt
+          mcp-guard benchmark --check > mcp-guard-benchmark.txt
           diff -u script-benchmark.txt cli-benchmark.txt
+          diff -u script-benchmark.txt mcp-guard-benchmark.txt
           cat cli-benchmark.txt
-      - run: mcp-guard benchmark --check
       - run: mcp-guard fuzz --seed 2026 --iterations 200
       - run: msg export-schemas --out-dir "${{ runner.temp }}/schemas"
       - run: mcp-guard export-otlp --from-benchmark --out "${{ runner.temp }}/benchmark.otlp.json"

@@ -208,7 +208,7 @@ def test_data_in_external_object_key_is_tracked():
 
 
 def test_custom_file_adapter_and_audit_callback():
-    from mcp_sandbox_guard import ToolCallRequest
+    from mcp_sandbox_guard import FirewallToolCallRequest as ToolCallRequest
 
     firewall = MCPPolicyFirewall(
         FirewallPolicy(rules=(ToolPolicyRule(tool="read", path_fields=("item",)),))

@@ -9,11 +9,11 @@ from mcp_sandbox_guard import (
     Decision,
     FirewallPolicy,
     MCPPolicyFirewall,
-    ToolCallRequest,
     ToolPolicyRule,
     canonical_json,
     sha256_canonical,
 )
+from mcp_sandbox_guard.policy_firewall import ToolCallRequest
 from mcp_sandbox_guard.redactor import MASK
 
 

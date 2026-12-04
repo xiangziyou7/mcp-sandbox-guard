@@ -1,6 +1,21 @@
 """Offline tool-call policy and execution guards."""
 
 from ._core import Decision, GuardModel, Severity, canonical_json, sha256_canonical
+from .ask_approval import (
+    ApprovalEnvelope,
+    ApprovalErrorCode,
+    ApprovalFinding,
+    ApprovalQuorumPolicy,
+    ApprovalSignature,
+    ApprovalVerificationResult,
+    ApproverKey,
+    SingleUseNonceRegistry,
+    ToolCallRequest,
+    arguments_sha256,
+    create_approval_envelope,
+    sign_approval_envelope,
+    verify_ask_approval,
+)
 from .delegation import (
     DelegationChain,
     DelegationError,
@@ -25,8 +40,10 @@ from .policy_firewall import (
     FirewallPolicy,
     MCPPolicyFirewall,
     PolicyDecisionReceipt,
-    ToolCallRequest,
     ToolPolicyRule,
+)
+from .policy_firewall import (
+    ToolCallRequest as FirewallToolCallRequest,
 )
 from .policy_loader import (
     PolicyChange,
@@ -77,10 +94,17 @@ from .taint import (
     TaintTracker,
 )
 
-__version__ = "1.2.0"
+__version__ = "1.3.0"
 
 __all__ = [
     "ApprovalCallback",
+    "ApprovalEnvelope",
+    "ApprovalErrorCode",
+    "ApprovalFinding",
+    "ApprovalQuorumPolicy",
+    "ApprovalSignature",
+    "ApprovalVerificationResult",
+    "ApproverKey",
     "Decision",
     "DeclassificationRule",
     "DelegationChain",
@@ -92,6 +116,7 @@ __all__ = [
     "EgressPolicy",
     "FailClosedRedactor",
     "FirewallPolicy",
+    "FirewallToolCallRequest",
     "FuzzFailure",
     "FuzzReport",
     "GuardModel",
@@ -120,6 +145,7 @@ __all__ = [
     "ShellRule",
     "ShellScanReport",
     "SimulationPolicy",
+    "SingleUseNonceRegistry",
     "StreamingRedactor",
     "TaintDecision",
     "TaintLabel",
@@ -128,8 +154,10 @@ __all__ = [
     "TaintTracker",
     "ToolCallRequest",
     "ToolPolicyRule",
+    "arguments_sha256",
     "assert_redacted",
     "canonical_json",
+    "create_approval_envelope",
     "diff_policies",
     "evaluate_egress_url",
     "export_artifact_schemas",
@@ -145,11 +173,13 @@ __all__ = [
     "run_security_fuzz",
     "sanitize_tool_output",
     "sha256_canonical",
+    "sign_approval_envelope",
     "simulate_policy_change",
     "to_sarif_from_benchmark",
     "to_sarif_from_receipt",
     "to_sarif_from_shell",
     "to_sarif_from_taint",
+    "verify_ask_approval",
     "verify_delegation_chain",
     "write_schema_bundle",
 ]

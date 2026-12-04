@@ -11,7 +11,6 @@ from mcp_sandbox_guard import (
     MCPPolicyFirewall,
     RedactionPolicy,
     ShellAnalyzer,
-    ToolCallRequest,
     assert_redacted,
     canonical_json,
     export_artifact_schemas,
@@ -22,6 +21,7 @@ from mcp_sandbox_guard import (
 )
 from mcp_sandbox_guard.cli import main
 from mcp_sandbox_guard.mcp_middleware import RpcAuditRecord
+from mcp_sandbox_guard.policy_firewall import ToolCallRequest
 
 TIMES = {"start_time_unix_nano": 10**18, "end_time_unix_nano": 10**18 + 11}
 
@@ -98,7 +98,7 @@ def test_policy_wire_schema_describes_each_field():
 
 
 def test_schema_manifest(tmp_path):
-    schemas = export_artifact_schemas()
+    schemas = export_artifact_schemas("1.0.0")
     assert hashlib.sha256(canonical_json(schemas).encode()).hexdigest() == (
         "aefb86f4f91ed0ca864f65c6f5173b0af141c20434d09c4b53b6efd3539dbeb0"
     )
@@ -116,8 +116,8 @@ def test_schema_manifest(tmp_path):
     assert "sha256" in schemas["PolicyDiff"]["required"]
     assert "passed" in schemas["FuzzReport"]["required"]
     assert schemas["FirewallPolicy"]["properties"]["max_delegation_depth"]["minimum"] == 0
-    index = write_schema_bundle(tmp_path)
-    assert main(["export-schemas", "--out-dir", str(tmp_path)]) == 0
+    index = write_schema_bundle(tmp_path, "1.0.0")
+    assert main(["export-schemas", "--out-dir", str(tmp_path), "--artifact-version", "1.0.0"]) == 0
     assert json.loads((tmp_path / "index.json").read_bytes()) == index
     assert index["schema_version"] == "1.0.0"
     assert {p.name for p in tmp_path.iterdir()} == set(index["schemas"]) | {"index.json"}

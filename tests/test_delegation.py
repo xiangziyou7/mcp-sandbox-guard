@@ -9,7 +9,6 @@ from mcp_sandbox_guard import (
     DelegationError,
     FirewallPolicy,
     PolicyEscalationError,
-    ToolCallRequest,
     ToolPolicyRule,
     canonical_json,
     firewall_for_delegation,
@@ -18,6 +17,7 @@ from mcp_sandbox_guard import (
     verify_delegation_chain,
 )
 from mcp_sandbox_guard.cli import main
+from mcp_sandbox_guard.policy_firewall import ToolCallRequest
 
 
 @pytest.mark.parametrize(

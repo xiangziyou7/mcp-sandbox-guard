@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import sqlite3
 import sys
 from collections.abc import Sequence
 from contextlib import ExitStack
@@ -11,7 +12,9 @@ from typing import BinaryIO
 
 from pydantic import TypeAdapter
 
-from ._benchmark import BenchmarkSuite, run_benchmark
+from . import ask_approval
+from ._approval_cli import CliNonceRegistry, decode_trusted_keys
+from ._benchmark import EXPECTED_BENCHMARK_SHA256, BenchmarkSuite, run_benchmark
 from ._core import Decision, canonical_json
 from .delegation import DelegationChain, verify_delegation_chain
 from .egress import EgressPolicy, evaluate_egress_url
@@ -29,7 +32,7 @@ from .policy_loader import diff_policies, load_policy
 from .redactor import FailClosedRedactor
 from .sanitizer import SanitizerPolicy, sanitize_tool_output
 from .sarif import render_sarif_json
-from .schemas import SCHEMA_VERSION, SCHEMA_VERSIONS, write_schema_bundle
+from .schemas import LATEST_SCHEMA_VERSION, SCHEMA_VERSION, SCHEMA_VERSIONS, write_schema_bundle
 from .shell_analyzer import ShellAnalyzer
 from .simulator import TaintEvent, load_simulation_policy, read_events, simulate_policy_change
 from .taint import TaintPolicy, TaintTracker
@@ -150,6 +153,17 @@ def _main(argv: Sequence[str] | None, prog: str, artifact_version: str) -> int:
     delegation.add_argument("--root-policy", required=True)
     delegation.add_argument("--chain", required=True)
     delegation.add_argument("--json", action="store_true")
+    approval = commands.add_parser("verify-approval", help="verify and consume a signed approval")
+    approval.add_argument("--request", required=True, help="approval request JSON object or file")
+    approval.add_argument("--envelope", required=True, help="signed envelope JSON object or file")
+    approval.add_argument("--keys", required=True, help="trusted key map JSON object or file")
+    approval.add_argument(
+        "--policy", required=True, help="approval quorum policy JSON object or file"
+    )
+    approval.add_argument(
+        "--now-s", type=int, required=True, help="trusted verification time in seconds"
+    )
+    approval.add_argument("--json", action="store_true")
     schemas = commands.add_parser("export-schemas")
     schemas.add_argument("--out-dir", type=Path, required=True)
     simulation = commands.add_parser("simulate-policy")
@@ -178,7 +192,7 @@ def _main(argv: Sequence[str] | None, prog: str, artifact_version: str) -> int:
         exporter.add_argument(
             "--artifact-version",
             choices=SCHEMA_VERSIONS,
-            default=artifact_version,
+            default=LATEST_SCHEMA_VERSION if exporter is schemas else artifact_version,
         )
     args = parser.parse_args(argv)
     redactor = FailClosedRedactor()
@@ -250,6 +264,28 @@ def _main(argv: Sequence[str] | None, prog: str, artifact_version: str) -> int:
                 else flow.action.value
             )
             return int(not flow.allowed)
+        if args.command == "verify-approval":
+            envelope = _decode(_json_input(args.envelope))
+            if not isinstance(envelope, dict):
+                raise ValueError("Expected an approval envelope object")
+            approval_result = ask_approval.verify_ask_approval(
+                ask_approval.ToolCallRequest.model_validate(_decode(_json_input(args.request))),
+                envelope,
+                decode_trusted_keys(_decode(_json_input(args.keys))),
+                policy=ask_approval.ApprovalQuorumPolicy.model_validate(
+                    _decode(_json_input(args.policy))
+                ),
+                now_s=args.now_s,
+                nonce_registry=CliNonceRegistry(),
+            )
+            print(
+                canonical_json(approval_result)
+                if args.json
+                else "approved"
+                if approval_result.approved
+                else ", ".join(f.code for f in approval_result.findings)
+            )
+            return int(not approval_result.approved)
         if args.command == "verify-delegation":
             chain = DelegationChain.model_validate_json(_json_input(args.chain))
             verification = verify_delegation_chain(chain, _policy(args.root_policy))
@@ -357,8 +393,11 @@ def _main(argv: Sequence[str] | None, prog: str, artifact_version: str) -> int:
             )
         else:
             print(suite.summary())
+        if args.command == "benchmark" and args.check and suite.sha256 != EXPECTED_BENCHMARK_SHA256:
+            print("benchmark digest differs from the release digest", file=sys.stderr)
+            return 1
         return int(not suite.passed and (args.command == "report" or args.check))
-    except (OSError, ValueError, RecursionError, RuntimeError):
+    except (OSError, ValueError, RecursionError, RuntimeError, sqlite3.Error):
         print("guard input or execution error", file=sys.stderr)
         return 2
 

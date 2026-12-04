@@ -2,7 +2,7 @@
 
 [简体中文](README_zh.md)
 
-An offline policy firewall for agents that call Model Context Protocol (MCP) tools. A host can authorize a call, bound a local process, and scrub the result before returning it to the model. Version 1.2.0 runs on Python 3.11 or later with Pydantic 2.7 through 2.x as its only runtime dependency.
+An offline policy firewall for agents that call Model Context Protocol (MCP) tools. A host can authorize a call, bound a local process, and scrub the result before returning it to the model. Version 1.3.0 runs on Python 3.11 or later with Pydantic 2.7 through 2.x as its only runtime dependency.
 
 ## Try a guarded call
 
@@ -18,7 +18,7 @@ Keep one firewall instance per accounting scope. Pass usage estimates from the t
 
 ```python
 from mcp_sandbox_guard import (
-    Decision, FirewallPolicy, MCPPolicyFirewall, ToolCallRequest, ToolPolicyRule,
+    Decision, FirewallPolicy, MCPPolicyFirewall, FirewallToolCallRequest, ToolPolicyRule,
 )
 
 firewall = MCPPolicyFirewall(FirewallPolicy(
@@ -26,13 +26,28 @@ firewall = MCPPolicyFirewall(FirewallPolicy(
     allowed_roots=("examples",),
     max_total_tokens=1000,
 ))
-receipt = firewall.check_call(ToolCallRequest(
+receipt = firewall.check_call(FirewallToolCallRequest(
     tool="docs.read", arguments={"path": "request.json"}, tokens=16,
 ))
 if receipt.decision == Decision.ALLOW:
     response = firewall.inspect_output({"status": "ok", "token": "demo"})
     assert response == {"status": "ok", "token": "[REDACTED]"}
 ```
+
+## Signed ASK approvals
+
+`ToolCallRequest` now names the approval request. Existing firewall callers can import `FirewallToolCallRequest` from the package or `ToolCallRequest` from `mcp_sandbox_guard.policy_firewall`.
+
+The host builds the approval request from the pending call's session, tool, arguments and policy digest. Each reviewer signs the same time-limited envelope. The host supplies the trusted keys, quorum policy and verification time. Run the verifier before dispatching the reviewed arguments.
+
+```console
+mcp-guard verify-approval --request request.json --envelope signed.json --keys keys.json --policy quorum.json --now-s 120 --json
+mcp-guard export-schemas --out-dir schemas-1.3
+```
+
+Here `120` is a fixture timestamp in seconds. Supply the current trusted time for live approvals. Each input accepts a JSON object or a filename. The keys file maps each key ID to an object with `approver_id`, `role` and `secret_hex` (at least 16 decoded bytes). Keep this file with the verifier. For a two-person review, use `{"min_approvals":2,"required_roles":["operations","security"]}` as the quorum policy.
+
+Exit 0 means the approval was verified and consumed. Exit 1 carries denial findings, and exit 2 signals an input or storage error. CLI invocations under the same user home share replay state. Python hosts pass one shared `SingleUseNonceRegistry` to successive `verify_ask_approval` calls. The v1.3.0 schema export contains 16 artifacts.
 
 ## Policy and execution semantics
 
@@ -83,7 +98,7 @@ The loader compares each child against its immediate parent. A new tool, wider f
 
 Pass a shared firewall to `MCPJsonRpcGuard`. Call `guard.handle(frame, handler)` to dispatch a tool or lifecycle method. The handler receives the tool or method name and its arguments. Omit the handler for a dry run. A tool request requires an ID, a name and an arguments object. The default lifecycle allowlist contains `initialize`, `notifications/initialized`, `ping` and `tools/list`. A valid lifecycle notification has no wire response.
 
-DENY returns error `-32001`. ASK returns `-32002` unless the host's `approval_callback(receipt)` returns exactly `True` and admission succeeds. Approved calls share the rate limit. RPC frames carry no trusted token or cost estimates. Use the host-side `ToolCallRequest` API for priced admission. The guard verifies redaction of backend payloads, including nested content blocks. Handler errors produce a generic internal error.
+DENY returns error `-32001`. ASK returns `-32002` unless the host's `approval_callback(receipt)` returns exactly `True` and admission succeeds. Approved calls share the rate limit. RPC frames carry no trusted token or cost estimates. Use the host-side `FirewallToolCallRequest` API for priced admission. The guard verifies redaction of backend payloads, including nested content blocks. Handler errors produce a generic internal error.
 
 `guard.guard_ndjson_stream(lines, handler, max_line_bytes=...)` yields one audit record per line with a status, response and optional tool receipt. The default limit is 1 MiB, including the line ending. The CLI accepts one JSON object or an NDJSON transcript. `--json` and `--out` emit one JSON audit record per frame. An invalid frame gives the transcript exit status 2, even if other frames were denied.
 
@@ -107,7 +122,7 @@ Give each ordered host session its own `TaintTracker`. Pass it to `MCPJsonRpcGua
 ```console
 msg check-taint --events examples/taint.jsonl --request '{"tool":"shell","arguments":{"command":"git status"}}' --json
 msg simulate-policy --events examples/replay.jsonl --baseline examples/policy.toml --candidate examples/policy.json --fail-on-relaxation --json
-msg export-schemas --out-dir schemas-1.1
+msg export-schemas --artifact-version 1.1.0 --out-dir schemas-1.1
 ```
 
 Simulation rows identify the event by its one-based position. Inspect `newly_allowed` to find calls that gained admission. The CI gate also flags a denial that became eligible for approval. The architecture guide describes event fields, policy configuration, byte spans, fingerprint matching and declassification.
@@ -148,7 +163,7 @@ steps:
 
 ## Offline benchmark
 
-The fourteen scenarios run 96 checks on synthetic inputs. The text corpus covers six finding classes, benign documents and scaling from 16 to 64 KiB. The destination corpus covers deny rules for URLs and supplied addresses plus three allowed HTTPS URLs. The suite hashes check names and pass states. The offline HTML scorecard displays one row per scenario.
+The sixteen scenarios run 103 checks on synthetic inputs. The approval checks cover two-role quorum, reuse of either identifier, argument substitution, role spoofing and repeated signers. The text corpus covers six finding classes, benign documents and scaling from 16 to 64 KiB. The destination corpus covers deny rules for URLs and supplied addresses plus three allowed HTTPS URLs. The suite hashes check names and pass states. The offline HTML scorecard displays one row per scenario.
 
 ```text
 Shell static analysis | 13/13
@@ -165,7 +180,9 @@ Information-flow taint exfiltration & untrusted-to-shell escalation guard | 5/5
 Offline policy simulation & privilege-relaxation detection | 5/5
 S13_tool_output_text_normalizer | 9/9
 S14_outbound_url_allowlist_evaluator | 14/14
-Suite SHA-256 f939f88f54e61a0164ad6a1d208deadcd0dc4bfb2e167c2b877697db4d4a6b1f
+Signed ASK approval quorum and replay | 4/4
+Signed ASK request and signer integrity | 3/3
+Suite SHA-256 7b429574fb99926d8926bbb1945b5ded91cd91c94ad7a88b085dc09785fe7228
 ```
 
 Run the same checks as CI after installing the development tools. The test suite verifies this summary in both languages.

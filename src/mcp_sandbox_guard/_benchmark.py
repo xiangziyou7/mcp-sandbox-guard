@@ -11,6 +11,7 @@ from timeit import repeat
 
 from pydantic import JsonValue
 
+from . import ask_approval
 from ._core import Decision, GuardModel, canonical_json, sha256_canonical
 from .delegation import DelegationChain, firewall_for_delegation, verify_delegation_chain
 from .egress import EgressPolicy, evaluate_egress_url
@@ -23,10 +24,13 @@ from .redactor import MASK, FailClosedRedactor, RedactionPolicy
 from .sandbox_runner import SandboxConfig, SandboxRunner
 from .sanitizer import SanitizerPolicy, sanitize_tool_output
 from .sarif import render_sarif_json, to_sarif_from_benchmark
+from .schemas import LATEST_SCHEMA_VERSION, write_schema_bundle
 from .shell_analyzer import ShellAnalyzer, extract_inline_scripts, normalize_posix_continuations
 from .simulator import simulate_policy_change
 from .stream_redactor import StreamingRedactor
 from .taint import DeclassificationRule, TaintPolicy, TaintTracker
+
+EXPECTED_BENCHMARK_SHA256 = "7b429574fb99926d8926bbb1945b5ded91cd91c94ad7a88b085dc09785fe7228"
 
 
 class Check(GuardModel):
@@ -291,7 +295,6 @@ def _delegation() -> Scenario:
 
 def _telemetry(version: str) -> Scenario:
     from .otlp_audit import export_otlp_audit_bundle
-    from .schemas import write_schema_bundle
 
     receipt = MCPPolicyFirewall().check_call(ToolCallRequest(tool="read"))
     bundle = export_otlp_audit_bundle([receipt], start_time_unix_nano=1, end_time_unix_nano=2)
@@ -308,7 +311,8 @@ def _telemetry(version: str) -> Scenario:
                     [receipt], start_time_unix_nano=1, end_time_unix_nano=2
                 ).sha256,
                 "schema-inventory": index["schema_version"] == version
-                and len(index["schemas"]) == {"1.0.0": 8, "1.1.0": 10, "1.2.0": 12}[version],
+                and len(index["schemas"])
+                == {"1.0.0": 8, "1.1.0": 10, "1.2.0": 12, "1.3.0": 16}[version],
                 "schema-checksums": all(
                     hashlib.sha256((root / name).read_bytes()).hexdigest() == digest
                     for name, digest in index["schemas"].items()
@@ -418,7 +422,94 @@ def _egress() -> Scenario:
     return _scenario("S14_outbound_url_allowlist_evaluator", checks)
 
 
-def run_benchmark(*, version: str = "1.2.0") -> BenchmarkSuite:
+def _approval_scenarios() -> tuple[Scenario, Scenario]:
+    operator = ask_approval.ApproverKey("ops", "ada", "operations", b"operations fixture")
+    reviewer = ask_approval.ApproverKey("sec", "bea", "security", b"security fixture")
+    keys = {key.key_id: key for key in (operator, reviewer)}
+    policy = ask_approval.ApprovalQuorumPolicy(
+        min_approvals=2, required_roles=("operations", "security")
+    )
+    call = ask_approval.ToolCallRequest(
+        session_id="session-1",
+        tool_name="catalog.read",
+        arguments={"item": 1},
+        policy_sha256=sha256_canonical(policy),
+    )
+
+    def signed(approval_id: str, nonce: str) -> ask_approval.ApprovalEnvelope:
+        env = ask_approval.create_approval_envelope(
+            call,
+            approval_id=approval_id,
+            nonce=nonce,
+            issued_at_s=100,
+            expires_at_s=160,
+            reason="Read the reviewed item",
+        )
+        for key in (operator, reviewer):
+            env = ask_approval.sign_approval_envelope(env, key, signed_at_s=110)
+        return env
+
+    def verify(
+        request: ask_approval.ToolCallRequest,
+        env: ask_approval.ApprovalEnvelope,
+        registry: ask_approval.SingleUseNonceRegistry | None = None,
+    ) -> ask_approval.ApprovalVerificationResult:
+        return ask_approval.verify_ask_approval(
+            request, env, keys, policy=policy, now_s=120, nonce_registry=registry
+        )
+
+    registry = ask_approval.SingleUseNonceRegistry()
+    env = signed("approval-1", "nonce-001")
+    valid = verify(call, env, registry)
+    quorum_checks = {
+        "two-role-quorum": valid.approved
+        and valid.verified_approvers == ("ada", "bea")
+        and valid.verified_roles == ("operations", "security")
+    }
+    for name, candidate in (
+        ("exact-replay", env),
+        ("session-nonce-reuse", signed("approval-2", env.nonce)),
+        ("approval-id-reuse", signed(env.approval_id, "nonce-002")),
+    ):
+        replay = verify(call, candidate, registry)
+        quorum_checks[name] = not replay.approved and [f.code for f in replay.findings] == [
+            "NONCE_REPLAYED"
+        ]
+
+    first, second = env.signatures
+    spoof = first.model_copy(update={"role": reviewer.role})
+    integrity_checks = {}
+    for name, request, candidate, expected in (
+        (
+            "argument-substitution",
+            call.model_copy(update={"arguments": {"item": 2}}),
+            env,
+            {"ARGUMENTS_MISMATCH"},
+        ),
+        (
+            "role-spoofing",
+            call,
+            env.model_copy(update={"signatures": (spoof, second)}),
+            {"UNKNOWN_APPROVER_KEY", "INVALID_SIGNATURE"},
+        ),
+        (
+            "duplicate-approver",
+            call,
+            env.model_copy(update={"signatures": (first, first)}),
+            {"DUPLICATE_APPROVER", "QUORUM_NOT_MET"},
+        ),
+    ):
+        denied = verify(request, candidate)
+        integrity_checks[name] = not denied.approved and expected <= {
+            f.code for f in denied.findings
+        }
+    return (
+        _scenario("Signed ASK approval quorum and replay", quorum_checks),
+        _scenario("Signed ASK request and signer integrity", integrity_checks),
+    )
+
+
+def run_benchmark(*, version: str = LATEST_SCHEMA_VERSION) -> BenchmarkSuite:
     scenarios = (_shell(), _redaction(), _firewall(), _sandbox())
     fixture = BenchmarkSuite(
         scenarios=(*scenarios, _scenario("<script>fixture</script>", {"sample": True}))
@@ -446,6 +537,7 @@ def run_benchmark(*, version: str = "1.2.0") -> BenchmarkSuite:
             _delegation(),
             _telemetry(version),
             *(() if version == "1.0.0" else (_taint(), _simulation())),
-            *((_sanitizer(), _egress()) if version == "1.2.0" else ()),
+            *((_sanitizer(), _egress()) if version in ("1.2.0", "1.3.0") else ()),
+            *(_approval_scenarios() if version == "1.3.0" else ()),
         )
     )

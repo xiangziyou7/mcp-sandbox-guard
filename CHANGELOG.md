@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.3.0
+
+- Added signed ASK approvals with request and policy binding, role-based quorum, time limits and single-use approval IDs and session nonces.
+- Added `verify-approval` to both CLI entry points, with a per-user replay database shared by verifier processes.
+- Exported the approval request as `ToolCallRequest`. Existing firewall callers can use `FirewallToolCallRequest` or import the original class from `mcp_sandbox_guard.policy_firewall`.
+- Added four approval schemas. The default export contains 16 artifacts. Explicit version selectors reproduce the three earlier inventories.
+- Extended the deterministic benchmark and HTML report to 16 scenarios and 103 checks. The release digest is checked by `benchmark --check`.
+
 ## v1.2.0
 
 - Added `sanitize_tool_output` and `msg sanitize-output` for Unicode control removal, role delimiter handling, directive detection, UTF-8 byte limits and deterministic quarantine receipts.

@@ -1,0 +1,313 @@
+{
+  "ApprovalEnvelope": {
+    "$defs": {
+      "ApprovalSignature": {
+        "additionalProperties": false,
+        "properties": {
+          "approver_id": {
+            "minLength": 1,
+            "title": "Approver Id",
+            "type": "string"
+          },
+          "key_id": {
+            "minLength": 1,
+            "title": "Key Id",
+            "type": "string"
+          },
+          "role": {
+            "minLength": 1,
+            "title": "Role",
+            "type": "string"
+          },
+          "signature_hex": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Signature Hex",
+            "type": "string"
+          },
+          "signed_at_s": {
+            "minimum": 0,
+            "title": "Signed At S",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "key_id",
+          "approver_id",
+          "role",
+          "signed_at_s",
+          "signature_hex"
+        ],
+        "title": "ApprovalSignature",
+        "type": "object"
+      }
+    },
+    "$id": "urn:mcp-sandbox-guard:1.3.0:ApprovalEnvelope",
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "properties": {
+      "approval_id": {
+        "minLength": 1,
+        "title": "Approval Id",
+        "type": "string"
+      },
+      "arguments_sha256": {
+        "pattern": "^[0-9a-f]{64}$",
+        "title": "Arguments Sha256",
+        "type": "string"
+      },
+      "expires_at_s": {
+        "minimum": 0,
+        "title": "Expires At S",
+        "type": "integer"
+      },
+      "issued_at_s": {
+        "minimum": 0,
+        "title": "Issued At S",
+        "type": "integer"
+      },
+      "nonce": {
+        "minLength": 8,
+        "title": "Nonce",
+        "type": "string"
+      },
+      "policy_sha256": {
+        "pattern": "^[0-9a-f]{64}$",
+        "title": "Policy Sha256",
+        "type": "string"
+      },
+      "reason": {
+        "minLength": 1,
+        "title": "Reason",
+        "type": "string"
+      },
+      "session_id": {
+        "minLength": 1,
+        "title": "Session Id",
+        "type": "string"
+      },
+      "signatures": {
+        "default": [],
+        "items": {
+          "$ref": "#/$defs/ApprovalSignature"
+        },
+        "title": "Signatures",
+        "type": "array"
+      },
+      "tool_name": {
+        "minLength": 1,
+        "title": "Tool Name",
+        "type": "string"
+      }
+    },
+    "required": [
+      "approval_id",
+      "nonce",
+      "session_id",
+      "tool_name",
+      "arguments_sha256",
+      "policy_sha256",
+      "issued_at_s",
+      "expires_at_s",
+      "reason"
+    ],
+    "title": "ApprovalEnvelope",
+    "type": "object"
+  },
+  "ApprovalQuorumPolicy": {
+    "$id": "urn:mcp-sandbox-guard:1.3.0:ApprovalQuorumPolicy",
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "properties": {
+      "allowed_roles": {
+        "default": [],
+        "items": {
+          "type": "string"
+        },
+        "title": "Allowed Roles",
+        "type": "array"
+      },
+      "max_ttl_s": {
+        "default": 300,
+        "minimum": 1,
+        "title": "Max Ttl S",
+        "type": "integer"
+      },
+      "min_approvals": {
+        "default": 1,
+        "minimum": 1,
+        "title": "Min Approvals",
+        "type": "integer"
+      },
+      "require_policy_sha256": {
+        "default": true,
+        "title": "Require Policy Sha256",
+        "type": "boolean"
+      },
+      "required_roles": {
+        "default": [],
+        "items": {
+          "type": "string"
+        },
+        "title": "Required Roles",
+        "type": "array"
+      },
+      "revoked_approver_ids": {
+        "default": [],
+        "items": {
+          "type": "string"
+        },
+        "title": "Revoked Approver Ids",
+        "type": "array"
+      },
+      "revoked_key_ids": {
+        "default": [],
+        "items": {
+          "type": "string"
+        },
+        "title": "Revoked Key Ids",
+        "type": "array"
+      }
+    },
+    "title": "ApprovalQuorumPolicy",
+    "type": "object"
+  },
+  "ApprovalVerificationResult": {
+    "$defs": {
+      "ApprovalFinding": {
+        "additionalProperties": false,
+        "properties": {
+          "approver_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Approver Id"
+          },
+          "code": {
+            "enum": [
+              "MALFORMED_ENVELOPE",
+              "EXPIRED_OR_NOT_YET_VALID",
+              "TOOL_MISMATCH",
+              "SESSION_MISMATCH",
+              "ARGUMENTS_MISMATCH",
+              "POLICY_HASH_MISMATCH",
+              "NONCE_REPLAYED",
+              "UNKNOWN_APPROVER_KEY",
+              "APPROVER_REVOKED",
+              "UNAUTHORIZED_ROLE",
+              "DUPLICATE_APPROVER",
+              "INVALID_SIGNATURE",
+              "QUORUM_NOT_MET",
+              "REQUIRED_ROLES_MISSING"
+            ],
+            "title": "Code",
+            "type": "string"
+          },
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "detail"
+        ],
+        "title": "ApprovalFinding",
+        "type": "object"
+      }
+    },
+    "$id": "urn:mcp-sandbox-guard:1.3.0:ApprovalVerificationResult",
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "properties": {
+      "approval_id": {
+        "title": "Approval Id",
+        "type": "string"
+      },
+      "approved": {
+        "title": "Approved",
+        "type": "boolean"
+      },
+      "findings": {
+        "items": {
+          "$ref": "#/$defs/ApprovalFinding"
+        },
+        "title": "Findings",
+        "type": "array"
+      },
+      "receipt_sha256": {
+        "title": "Receipt Sha256",
+        "type": "string"
+      },
+      "verified_approvers": {
+        "items": {
+          "type": "string"
+        },
+        "title": "Verified Approvers",
+        "type": "array"
+      },
+      "verified_roles": {
+        "items": {
+          "type": "string"
+        },
+        "title": "Verified Roles",
+        "type": "array"
+      }
+    },
+    "required": [
+      "approved",
+      "approval_id",
+      "verified_approvers",
+      "verified_roles",
+      "findings",
+      "receipt_sha256"
+    ],
+    "title": "ApprovalVerificationResult",
+    "type": "object"
+  },
+  "ToolCallRequest": {
+    "$defs": {
+      "JsonValue": {}
+    },
+    "$id": "urn:mcp-sandbox-guard:1.3.0:ToolCallRequest",
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "properties": {
+      "arguments": {
+        "additionalProperties": {
+          "$ref": "#/$defs/JsonValue"
+        },
+        "title": "Arguments",
+        "type": "object"
+      },
+      "policy_sha256": {
+        "pattern": "^[0-9a-f]{64}$",
+        "title": "Policy Sha256",
+        "type": "string"
+      },
+      "session_id": {
+        "minLength": 1,
+        "title": "Session Id",
+        "type": "string"
+      },
+      "tool_name": {
+        "minLength": 1,
+        "title": "Tool Name",
+        "type": "string"
+      }
+    },
+    "required": [
+      "session_id",
+      "tool_name",
+      "arguments",
+      "policy_sha256"
+    ],
+    "title": "ToolCallRequest",
+    "type": "object"
+  }
+}
