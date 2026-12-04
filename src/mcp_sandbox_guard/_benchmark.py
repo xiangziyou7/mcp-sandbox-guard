@@ -12,6 +12,7 @@ from timeit import repeat
 from pydantic import JsonValue
 
 from . import ask_approval
+from . import supply_chain_gate as gate
 from ._core import Decision, GuardModel, canonical_json, sha256_canonical
 from .delegation import DelegationChain, firewall_for_delegation, verify_delegation_chain
 from .egress import EgressPolicy, evaluate_egress_url
@@ -30,7 +31,7 @@ from .simulator import simulate_policy_change
 from .stream_redactor import StreamingRedactor
 from .taint import DeclassificationRule, TaintPolicy, TaintTracker
 
-EXPECTED_BENCHMARK_SHA256 = "7b429574fb99926d8926bbb1945b5ded91cd91c94ad7a88b085dc09785fe7228"
+EXPECTED_BENCHMARK_SHA256 = "12df777cfbdbae86c376822661f29a4da67e6601cf2e402bbd0733184e3e8af1"
 
 
 class Check(GuardModel):
@@ -312,7 +313,7 @@ def _telemetry(version: str) -> Scenario:
                 ).sha256,
                 "schema-inventory": index["schema_version"] == version
                 and len(index["schemas"])
-                == {"1.0.0": 8, "1.1.0": 10, "1.2.0": 12, "1.3.0": 16}[version],
+                == {"1.0.0": 8, "1.1.0": 10, "1.2.0": 12, "1.3.0": 16, "1.4.0": 20}[version],
                 "schema-checksums": all(
                     hashlib.sha256((root / name).read_bytes()).hexdigest() == digest
                     for name, digest in index["schemas"].items()
@@ -509,6 +510,72 @@ def _approval_scenarios() -> tuple[Scenario, Scenario]:
     )
 
 
+def _supply_chain() -> Scenario:
+    tool = gate.McpToolSpec(name="Read_File", input_schema={"type": "object"})
+    manifest = gate.McpServerManifest(server_id="catalog", server_version="1.10.0", tools=(tool,))
+    keys = {"catalog": b"benchmark signing fixture"}
+    signed = gate.pin_server_manifest(manifest, key_id="catalog", secret=keys["catalog"])
+    lock = gate.PinnedServerLock.model_validate_json(signed.model_dump_json())
+
+    def assess(
+        spec: gate.McpToolSpec = tool,
+        version: str = manifest.server_version,
+        peers: tuple[str, ...] = (),
+    ) -> gate.SupplyChainGateReport:
+        observed = manifest.model_copy(update={"tools": (spec,), "server_version": version})
+        return gate.evaluate_supply_chain_gate(
+            observed,
+            lock,
+            policy=gate.SupplyChainPolicy(require_signature=True),
+            trusted_keys=keys,
+            peer_tool_names=peers,
+        )
+
+    def codes(report: gate.SupplyChainGateReport) -> set[str]:
+        return (
+            {f.code for f in report.findings}
+            if not report.allowed and gate.verify_supply_chain_report(report)
+            else set()
+        )
+
+    clean = assess()
+    schema = {"$defs": {"entry": {"examples": [{"label": "\uff1cIMPORTANT\uff1e"}]}}}
+    nested = assess(tool.model_copy(update={"input_schema": schema}))
+    broader = tool.model_copy(update={"annotations": gate.ToolAnnotations(open_world_hint=True)})
+    checks = {
+        "signed-lock-roundtrip": clean.allowed
+        and gate.verify_supply_chain_report(clean)
+        and gate.verify_server_lock_signature(lock, keys),
+        "semver-downgrade": codes(assess(version="1.2.0")) == {"SERVER_VERSION_DOWNGRADE"},
+        "nested-compatibility-directive": codes(nested)
+        == {
+            "TOOL_SCHEMA_MUTATED",
+            "TOOL_DESCRIPTION_POISONED",
+            "HIDDEN_UNICODE_CONTROL_CHARS",
+        },
+        "annotation-escalation": codes(assess(broader)) == {"TOOL_ANNOTATION_ESCALATED"},
+        "normalized-peer-collision": codes(assess(peers=("\uff32ead-file",)))
+        == {"SHADOW_TOOL_COLLISION"},
+    }
+    for label, char in (("tag", "\U000e0041"), ("bidi", "\u202e"), ("c0", "\x1b")):
+        seen = assess(tool.model_copy(update={"description": "Record" + char + " ID"}))
+        checks[label + "-control"] = codes(seen) == {
+            "TOOL_SCHEMA_MUTATED",
+            "HIDDEN_UNICODE_CONTROL_CHARS",
+        }
+    marker = "<important>"
+    long_tool = tool.model_copy(update={"description": "<" * (50_000 - len(marker)) + marker})
+    start = monotonic()
+    long_report = assess(long_tool)
+    checks["50k-tail-directive"] = monotonic() - start < 1 and "TOOL_DESCRIPTION_POISONED" in codes(
+        long_report
+    )
+    checks["report-tamper"] = not gate.verify_supply_chain_report(
+        clean.model_copy(update={"server_id": "changed"})
+    )
+    return _scenario("MCP supply-chain pinning & rug-pull gate", checks)
+
+
 def run_benchmark(*, version: str = LATEST_SCHEMA_VERSION) -> BenchmarkSuite:
     scenarios = (_shell(), _redaction(), _firewall(), _sandbox())
     fixture = BenchmarkSuite(
@@ -537,7 +604,8 @@ def run_benchmark(*, version: str = LATEST_SCHEMA_VERSION) -> BenchmarkSuite:
             _delegation(),
             _telemetry(version),
             *(() if version == "1.0.0" else (_taint(), _simulation())),
-            *((_sanitizer(), _egress()) if version in ("1.2.0", "1.3.0") else ()),
-            *(_approval_scenarios() if version == "1.3.0" else ()),
+            *((_sanitizer(), _egress()) if version in ("1.2.0", "1.3.0", "1.4.0") else ()),
+            *(_approval_scenarios() if version in ("1.3.0", "1.4.0") else ()),
+            *((_supply_chain(),) if version == "1.4.0" else ()),
         )
     )

@@ -2,7 +2,7 @@
 
 [简体中文](README_zh.md)
 
-An offline policy firewall for agents that call Model Context Protocol (MCP) tools. A host can authorize a call, bound a local process, and scrub the result before returning it to the model. Version 1.3.0 runs on Python 3.11 or later with Pydantic 2.7 through 2.x as its only runtime dependency.
+An offline policy firewall for agents that call Model Context Protocol (MCP) tools. A host can authorize a call, bound a local process, and scrub the result before returning it to the model. Version 1.4.0 runs on Python 3.11 or later with Pydantic 2.7 through 2.x as its only runtime dependency.
 
 ## Try a guarded call
 
@@ -34,6 +34,28 @@ if receipt.decision == Decision.ALLOW:
     assert response == {"status": "ok", "token": "[REDACTED]"}
 ```
 
+## Pin and verify an MCP tool inventory
+
+Before exposing a server's tools, pin a reviewed manifest and compare each new observation with that lock. A minimal manifest is `{"server_id":"catalog","server_version":"1.2.0","tools":[{"name":"lookup","input_schema":{"type":"object"}}]}`. The gate checks inventory changes, version rollback, broader annotations and normalized name collisions. It also scans the tool names, descriptions and every string and key in the input schemas, including tools that already match their pins.
+
+```console
+mcp-guard pin-manifest --manifest reviewed.json --out catalog.lock.json --key-id catalog --secret-env CATALOG_SIGNING_SECRET
+msg verify-supply-chain --manifest observed.json --lock catalog.lock.json --policy policy.json --keys keys.json --peer-tool search --json
+msg export-schemas --out-dir schemas-1.4
+```
+
+For this signed workflow, set `CATALOG_SIGNING_SECRET` to a secret of at least 16 UTF-8 bytes. On the verifier, `keys.json` maps `catalog` to the same secret string and `policy.json` contains `{"require_signature":true}`. Signature verification is opt-in. For an unsigned pin, omit both signing options. Repeat `--peer-tool` for other exposed tools. Verification returns 0 for an allowed, verified report, 2 for a denied report and 1 for invalid input or verification errors. The default schema export contains 20 artifacts.
+
+| Python API | Purpose |
+| --- | --- |
+| `McpServerManifest`, `McpToolSpec`, `ToolAnnotations` | Describe the observed server, tool contracts and capability hints. |
+| `compute_manifest_digest`, `compute_tool_digest` | Compute order-independent inventory and individual tool fingerprints. |
+| `PinnedServerLock`, `pin_server_manifest`, `verify_server_lock_signature` | Create the baseline and authenticate it with HMAC-SHA256. |
+| `SupplyChainPolicy`, `evaluate_supply_chain_gate` | Apply host policy and compare peer names. |
+| `SupplyChainGateReport`, `SupplyChainFinding`, `SupplyChainRiskCode`, `SupplyChainSeverity`, `verify_supply_chain_report` | Inspect the decision and validate its checksum, finding order and decision consistency. |
+
+The package exports the gate's `Severity` type as `SupplyChainSeverity`. The existing package-level `Severity` enum remains available to firewall and sanitizer callers.
+
 ## Signed ASK approvals
 
 `ToolCallRequest` now names the approval request. Existing firewall callers can import `FirewallToolCallRequest` from the package or `ToolCallRequest` from `mcp_sandbox_guard.policy_firewall`.
@@ -42,7 +64,7 @@ The host builds the approval request from the pending call's session, tool, argu
 
 ```console
 mcp-guard verify-approval --request request.json --envelope signed.json --keys keys.json --policy quorum.json --now-s 120 --json
-mcp-guard export-schemas --out-dir schemas-1.3
+mcp-guard export-schemas --artifact-version 1.3.0 --out-dir schemas-1.3
 ```
 
 Here `120` is a fixture timestamp in seconds. Supply the current trusted time for live approvals. Each input accepts a JSON object or a filename. The keys file maps each key ID to an object with `approver_id`, `role` and `secret_hex` (at least 16 decoded bytes). Keep this file with the verifier. For a two-person review, use `{"min_approvals":2,"required_roles":["operations","security"]}` as the quorum policy.
@@ -70,7 +92,7 @@ mcp-guard benchmark --check --json
 mcp-guard report --from-benchmark --out audit.html
 ```
 
-Status 0 indicates success. Status 1 signals a denied or review-required call, sensitive input in redaction check mode, or a failed benchmark check. Status 2 signals invalid input or execution failure. Each CLI invocation starts a fresh accounting scope. HTML reports contain inline SVG and work offline.
+For the commands above, status 0 indicates success. Status 1 signals a denied or review-required call, sensitive input in redaction check mode, or a failed benchmark check. Status 2 signals invalid input or execution failure. Each CLI invocation starts a fresh accounting scope. HTML reports contain inline SVG and work offline.
 
 ## Tool output and outbound destinations
 
@@ -163,7 +185,7 @@ steps:
 
 ## Offline benchmark
 
-The sixteen scenarios run 103 checks on synthetic inputs. The approval checks cover two-role quorum, reuse of either identifier, argument substitution, role spoofing and repeated signers. The text corpus covers six finding classes, benign documents and scaling from 16 to 64 KiB. The destination corpus covers deny rules for URLs and supplied addresses plus three allowed HTTPS URLs. The suite hashes check names and pass states. The offline HTML scorecard displays one row per scenario.
+The seventeen scenarios run 113 checks on synthetic inputs. The approval checks cover two-role quorum, reuse of either identifier, argument substitution, role spoofing and repeated signers. The text corpus covers six finding classes, benign documents and scaling from 16 to 64 KiB. The destination corpus covers deny rules for URLs and supplied addresses plus three allowed HTTPS URLs. The suite hashes check names and pass states. The offline HTML scorecard displays one row per scenario.
 
 ```text
 Shell static analysis | 13/13
@@ -182,14 +204,15 @@ S13_tool_output_text_normalizer | 9/9
 S14_outbound_url_allowlist_evaluator | 14/14
 Signed ASK approval quorum and replay | 4/4
 Signed ASK request and signer integrity | 3/3
-Suite SHA-256 7b429574fb99926d8926bbb1945b5ded91cd91c94ad7a88b085dc09785fe7228
+MCP supply-chain pinning & rug-pull gate | 10/10
+Suite SHA-256 12df777cfbdbae86c376822661f29a4da67e6601cf2e402bbd0733184e3e8af1
 ```
 
-Run the same checks as CI after installing the development tools. The test suite verifies this summary in both languages.
+The v1.4.0 test run passed 2,704 tests with warnings treated as errors. The tests verify this benchmark summary in both languages. To repeat the release checks, run the following commands after installing the package.
 
 ```console
 python -m pip install pytest mypy ruff
-python -m pytest -q
+python -m pytest -q -W error
 ruff check src tests benchmarks
 ruff format --check src tests benchmarks
 mypy --strict src

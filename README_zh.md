@@ -2,7 +2,7 @@
 
 [English](README.md)
 
-面向智能体宿主的离线 MCP 工具调用防火墙。宿主可以在分派工具前检查请求，限制本地进程的运行时间和输出字节数，并在结果返回模型前清理凭据。v1.3.0 支持 Python 3.11 及以上版本，唯一运行时依赖为 Pydantic 2.7 至 2.x。
+面向智能体宿主的离线 MCP 工具调用防火墙。宿主可以在分派工具前检查请求，限制本地进程的运行时间和输出字节数，并在结果返回模型前清理凭据。v1.4.0 支持 Python 3.11 及以上版本，唯一运行时依赖为 Pydantic 2.7 至 2.x。
 
 ## 运行示例
 
@@ -55,7 +55,7 @@ mcp-guard benchmark --check --json
 mcp-guard report --from-benchmark --out audit.html
 ```
 
-退出码 0 表示成功。退出码 1 表示请求被拒绝、需要审批、脱敏检查发现敏感输入或基准检查未通过。退出码 2 表示输入或执行出错。每次启动 CLI 均创建独立的计费范围。HTML 报告使用内联 SVG，支持离线打开。
+以上命令的退出码 0 表示成功。退出码 1 表示请求被拒绝、需要审批、脱敏检查发现敏感输入或基准检查未通过。退出码 2 表示输入或执行出错。每次启动 CLI 均创建独立的计费范围。HTML 报告使用内联 SVG，支持离线打开。
 
 ## 策略继承与权限审查
 
@@ -144,13 +144,35 @@ msg export-schemas --artifact-version 1.2.0 --out-dir schemas-1.2
 
 两个检查命令都输出规范 JSON。返回码 1 表示正文已隔离或目的地被拒绝。显式选择 v1.2.0 可导出 12 份 schema，其中包括 `sanitization_report` 和 `egress_decision`。
 
+## 固定和核验 MCP 工具清单
+
+宿主先为审核过的清单生成锁文件，每次向模型开放工具前，再用它核验当前清单。最小清单示例为 `{"server_id":"catalog","server_version":"1.2.0","tools":[{"name":"lookup","input_schema":{"type":"object"}}]}`。门禁检查工具增删、版本回退、权限注解扩大和归一化后的名称冲突。工具名、描述以及输入 schema 中各层的键和字符串均接受指令和隐藏字符检查，已固定的工具也会重新扫描。
+
+```console
+mcp-guard pin-manifest --manifest reviewed.json --out catalog.lock.json --key-id catalog --secret-env CATALOG_SIGNING_SECRET
+msg verify-supply-chain --manifest observed.json --lock catalog.lock.json --policy policy.json --keys keys.json --peer-tool search --json
+msg export-schemas --out-dir schemas-1.4
+```
+
+签名示例从环境变量 `CATALOG_SIGNING_SECRET` 读取密钥，UTF-8 编码后至少 16 字节。验证方的 `keys.json` 将 `catalog` 映射到相同的密钥字符串，`policy.json` 写入 `{"require_signature":true}` 以启用验签。生成无签名锁时省略两个签名选项。`--peer-tool` 可重复指定。核验放行返回 0，拒绝返回 2，输入错误或报告校验失败返回 1。默认导出 20 份 schema。
+
+| Python API | 用途 |
+| --- | --- |
+| `McpServerManifest`、`McpToolSpec`、`ToolAnnotations` | 描述服务、工具接口和权限注解。 |
+| `compute_manifest_digest`、`compute_tool_digest` | 计算与工具排列顺序无关的清单摘要及单个工具摘要。 |
+| `PinnedServerLock`、`pin_server_manifest`、`verify_server_lock_signature` | 生成锁文件并通过 HMAC-SHA256 验签。 |
+| `SupplyChainPolicy`、`evaluate_supply_chain_gate` | 按宿主策略核验清单并检查同名工具。 |
+| `SupplyChainGateReport`、`SupplyChainFinding`、`SupplyChainRiskCode`、`SupplyChainSeverity`、`verify_supply_chain_report` | 读取结论，校验报告摘要、发现项顺序及放行条件。 |
+
+供应链模块的 `Severity` 类型在包顶层导出为 `SupplyChainSeverity`。防火墙和清理器仍使用原有的顶层 `Severity` 枚举。
+
 ## ASK 签名审批
 
 顶层 `ToolCallRequest` 现在表示审批请求。防火墙调用方可改用顶层 `FirewallToolCallRequest`，也可以从 `mcp_sandbox_guard.policy_firewall` 导入原类型。宿主用待执行调用的会话、工具名、实际参数和生效策略摘要构造审批请求。每位审批人对同一份有时限的审批信封签名，宿主在执行前用可信密钥和角色策略验签。
 
 ```console
 mcp-guard verify-approval --request request.json --envelope signed.json --keys keys.json --policy quorum.json --now-s 120 --json
-mcp-guard export-schemas --out-dir schemas-1.3
+mcp-guard export-schemas --artifact-version 1.3.0 --out-dir schemas-1.3
 ```
 
 示例中的 120 是测试时间戳，实际调用时由宿主提供可信的当前秒数。四份输入均可使用 JSON 对象或文件名。密钥文件以密钥 ID 为键，每条记录含 `approver_id`、`role` 和 `secret_hex`，其中密钥解码后至少 16 字节。密钥文件由验签方保管。双人分角色审批的策略示例为 `{"min_approvals":2,"required_roles":["operations","security"]}`。
@@ -159,7 +181,7 @@ mcp-guard export-schemas --out-dir schemas-1.3
 
 ## 离线基准
 
-十六个场景共 103 项检查。审批场景覆盖双角色签署、两种标识的重放、参数替换、角色冒用和重复签署。文本样本覆盖六类发现、正常文档，以及输入从 16 KiB 增长至 64 KiB 时的耗时变化。出站样本覆盖 URL 和解析地址的拒绝规则，以及三个应放行的 HTTPS 地址。摘要覆盖检查项名称与通过状态。离线 HTML 报告逐行展示各场景结果。
+十七个场景共 113 项检查。审批场景覆盖双角色签署、两种标识的重放、参数替换、角色冒用和重复签署。文本样本覆盖六类发现、正常文档，以及输入从 16 KiB 增长至 64 KiB 时的耗时变化。出站样本覆盖 URL 和解析地址的拒绝规则，以及三个应放行的 HTTPS 地址。摘要覆盖检查项名称与通过状态。离线 HTML 报告逐行展示各场景结果。
 
 ```text
 Shell static analysis | 13/13
@@ -178,14 +200,15 @@ S13_tool_output_text_normalizer | 9/9
 S14_outbound_url_allowlist_evaluator | 14/14
 Signed ASK approval quorum and replay | 4/4
 Signed ASK request and signer integrity | 3/3
-Suite SHA-256 7b429574fb99926d8926bbb1945b5ded91cd91c94ad7a88b085dc09785fe7228
+MCP supply-chain pinning & rug-pull gate | 10/10
+Suite SHA-256 12df777cfbdbae86c376822661f29a4da67e6601cf2e402bbd0733184e3e8af1
 ```
 
-安装开发工具后，可运行与 CI 相同的检查。测试会对照实际输出核验两份 README 的基准摘要。
+v1.4.0 在将警告视为错误的模式下通过了 2,704 项测试。测试会对照实际输出核验两份 README 的基准摘要。安装本包后可用以下命令复核。
 
 ```console
 python -m pip install pytest mypy ruff
-python -m pytest -q
+python -m pytest -q -W error
 ruff check src tests benchmarks
 ruff format --check src tests benchmarks
 mypy --strict src

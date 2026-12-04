@@ -3,6 +3,7 @@ import json
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
+from html import escape
 from importlib.resources import files
 from pathlib import Path
 
@@ -10,14 +11,14 @@ import pytest
 
 import mcp_sandbox_guard as guard
 from mcp_sandbox_guard import ask_approval
-from mcp_sandbox_guard._benchmark import EXPECTED_BENCHMARK_SHA256, BenchmarkSuite
+from mcp_sandbox_guard._benchmark import EXPECTED_BENCHMARK_SHA256, BenchmarkSuite, run_benchmark
 from mcp_sandbox_guard.cli import main
 from mcp_sandbox_guard.html_report import render_report
 from mcp_sandbox_guard.policy_firewall import ToolCallRequest as FirewallRequest
 
 
 def test_public_approval_exports():
-    assert guard.__version__ == "1.3.0"
+    assert guard.__version__ == "1.4.0"
     for name in (
         "ApprovalErrorCode",
         "ApproverKey",
@@ -156,12 +157,13 @@ def test_schema_bundle_and_frozen_releases(tmp_path):
         "1.0.0": "5c9b35297d5944e3aeca2766261c3326a4e0afdfc8bbf68e4b1691a3a64fb79d",
         "1.1.0": "c0b4989a305e1c008c9d44c9b45b408257cddf081ae8331ec43c4fd9c072e6ed",
         "1.2.0": "72ee52b18ff9a1fb11c05e9c650a202dbf128e20cfe64f7aed0efaecfe0f0523",
+        "1.3.0": "56d724938de30389c190461b1bc9152ff1ef90d737c3064a143b880acd393d79",
     }
     for version, digest in frozen.items():
         resource = files(guard).joinpath(f"artifact-schemas-{version}.json")
         assert hashlib.sha256(resource.read_bytes()).hexdigest() == digest
     old = guard.export_artifact_schemas("1.2.0")
-    latest = guard.export_artifact_schemas()
+    latest = guard.export_artifact_schemas("1.3.0")
     assert len(latest) == 16 and all(latest[k] == v for k, v in old.items())
     assert latest.keys() - old.keys() == {
         "ApprovalQuorumPolicy",
@@ -174,7 +176,7 @@ def test_schema_bundle_and_frozen_releases(tmp_path):
         assert schema["$id"] == f"urn:mcp-sandbox-guard:1.3.0:{name}"
         assert schema["$schema"] == "https://json-schema.org/draft/2020-12/schema"
         assert set(schema["properties"]) == set(getattr(guard, name).model_fields)
-    assert main(["export-schemas", "--out-dir", str(tmp_path)]) == 0
+    assert main(["export-schemas", "--artifact-version", "1.3.0", "--out-dir", str(tmp_path)]) == 0
     index = json.loads((tmp_path / "index.json").read_bytes())
     assert index["schema_version"] == "1.3.0"
     assert set(index["schemas"]) == {f"{name}.schema.json" for name in latest}
@@ -185,11 +187,14 @@ def test_schema_bundle_and_frozen_releases(tmp_path):
 
 
 def test_benchmark_check_and_html(capsys):
+    historical = run_benchmark(version="1.3.0")
+    assert historical.passed and len(historical.scenarios) == 16
+    assert historical.sha256 == "7b429574fb99926d8926bbb1945b5ded91cd91c94ad7a88b085dc09785fe7228"
     assert main(["benchmark", "--check", "--json"]) == 0
     data = json.loads(capsys.readouterr().out)
     suite = BenchmarkSuite(scenarios=data["scenarios"])
-    assert suite.passed and len(suite.scenarios) == 16
+    assert suite.passed and len(suite.scenarios) == 17
     assert suite.sha256 == data["sha256"] == EXPECTED_BENCHMARK_SHA256
     page = render_report(suite)
-    assert "16 benchmark scenarios" in page
-    assert all(s.name in page for s in suite.scenarios[-2:])
+    assert "17 benchmark scenarios" in page
+    assert all(escape(s.name) in page for s in suite.scenarios[-3:])

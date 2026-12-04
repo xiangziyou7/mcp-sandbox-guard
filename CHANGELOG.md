@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.4.0
+
+- Added offline MCP tool inventory pinning and verification through the Python API and the `pin-manifest` and `verify-supply-chain` commands in both CLIs. Hosts can require HMAC-SHA256 signatures on their locks.
+- The gate checks version rollback, inventory and schema changes, annotation escalation and name collisions. Tool text and nested schema keys and values are scanned for directives, hidden controls and compatibility characters that disguise directives.
+- Added four supply-chain schemas to the default 20-artifact export. Explicit version selectors reproduce the four earlier releases.
+- Added 10 supply-chain checks to the offline benchmark, bringing the total to 113 checks across 17 scenarios. CI checks the frozen Candidate A test file by SHA-256 on Windows and Linux.
+
 ## v1.3.0
 
 - Added signed ASK approvals with request and policy binding, role-based quorum, time limits and single-use approval IDs and session nonces.

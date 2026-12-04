@@ -85,6 +85,23 @@ from .shell_analyzer import (
 )
 from .simulator import PolicySimulationReport, SimulationPolicy, simulate_policy_change
 from .stream_redactor import StreamingRedactor
+from .supply_chain_gate import (
+    McpServerManifest,
+    McpToolSpec,
+    PinnedServerLock,
+    SupplyChainFinding,
+    SupplyChainGateReport,
+    SupplyChainPolicy,
+    SupplyChainRiskCode,
+    ToolAnnotations,
+    compute_manifest_digest,
+    compute_tool_digest,
+    evaluate_supply_chain_gate,
+    pin_server_manifest,
+    verify_server_lock_signature,
+    verify_supply_chain_report,
+)
+from .supply_chain_gate import Severity as SupplyChainSeverity
 from .taint import (
     DeclassificationRule,
     TaintDecision,
@@ -94,7 +111,7 @@ from .taint import (
     TaintTracker,
 )
 
-__version__ = "1.3.0"
+__version__ = "1.4.0"
 
 __all__ = [
     "ApprovalCallback",
@@ -124,6 +141,9 @@ __all__ = [
     "InlineScript",
     "MCPJsonRpcGuard",
     "MCPPolicyFirewall",
+    "McpServerManifest",
+    "McpToolSpec",
+    "PinnedServerLock",
     "PolicyChange",
     "PolicyDecisionReceipt",
     "PolicyDiff",
@@ -147,19 +167,28 @@ __all__ = [
     "SimulationPolicy",
     "SingleUseNonceRegistry",
     "StreamingRedactor",
+    "SupplyChainFinding",
+    "SupplyChainGateReport",
+    "SupplyChainPolicy",
+    "SupplyChainRiskCode",
+    "SupplyChainSeverity",
     "TaintDecision",
     "TaintLabel",
     "TaintPolicy",
     "TaintProvenance",
     "TaintTracker",
+    "ToolAnnotations",
     "ToolCallRequest",
     "ToolPolicyRule",
     "arguments_sha256",
     "assert_redacted",
     "canonical_json",
+    "compute_manifest_digest",
+    "compute_tool_digest",
     "create_approval_envelope",
     "diff_policies",
     "evaluate_egress_url",
+    "evaluate_supply_chain_gate",
     "export_artifact_schemas",
     "export_otlp_audit_bundle",
     "extract_inline_scripts",
@@ -168,6 +197,7 @@ __all__ = [
     "guard_ndjson_stream",
     "load_policy",
     "normalize_posix_continuations",
+    "pin_server_manifest",
     "receipt_to_otlp_span",
     "render_sarif_json",
     "run_security_fuzz",
@@ -181,5 +211,7 @@ __all__ = [
     "to_sarif_from_taint",
     "verify_ask_approval",
     "verify_delegation_chain",
+    "verify_server_lock_signature",
+    "verify_supply_chain_report",
     "write_schema_bundle",
 ]

@@ -9,8 +9,8 @@ from tempfile import TemporaryDirectory
 from ._core import canonical_json
 
 SCHEMA_VERSION = "1.0.0"
-LATEST_SCHEMA_VERSION = "1.3.0"
-SCHEMA_VERSIONS = (SCHEMA_VERSION, "1.1.0", "1.2.0", LATEST_SCHEMA_VERSION)
+LATEST_SCHEMA_VERSION = "1.4.0"
+SCHEMA_VERSIONS = (SCHEMA_VERSION, "1.1.0", "1.2.0", "1.3.0", LATEST_SCHEMA_VERSION)
 
 
 def export_artifact_schemas(version: str = LATEST_SCHEMA_VERSION) -> dict[str, dict[str, object]]:

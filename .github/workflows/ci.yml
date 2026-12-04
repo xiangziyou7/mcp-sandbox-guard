@@ -15,9 +15,14 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
+      - name: Verify frozen supply-chain tests
+        run: >-
+          python -c "import hashlib, pathlib;
+          h = hashlib.sha256(pathlib.Path('tests/test_supply_chain_gate_cand_a.py').read_bytes()).hexdigest();
+          assert h == 'e98f64afc1007482fd3291c3ff710fa7bd28d0d3e6e56f397b3ea887b9ce4b66', h"
       - run: python -m pip install "setuptools>=77" wheel "pydantic>=2.7,<3" pytest ruff mypy
       - run: python -m pip install --no-deps --no-build-isolation .
-      - run: python -m pytest -p no:cacheprovider -q
+      - run: python -m pytest -p no:cacheprovider -q -W error
       - run: ruff check src tests benchmarks
       - run: ruff format --check src tests benchmarks
       - run: mypy --strict src
@@ -30,6 +35,13 @@ jobs:
           diff -u script-benchmark.txt cli-benchmark.txt
           diff -u script-benchmark.txt mcp-guard-benchmark.txt
           cat cli-benchmark.txt
+      - name: Pin and verify a manifest with the installed CLIs
+        shell: bash
+        run: |
+          set -euo pipefail
+          manifest='{"server_id":"catalog","server_version":"1.0.0","tools":[]}'
+          mcp-guard pin-manifest --manifest "$manifest" --out catalog.lock.json
+          msg verify-supply-chain --manifest "$manifest" --lock catalog.lock.json --json
       - run: mcp-guard fuzz --seed 2026 --iterations 200
       - run: msg export-schemas --out-dir "${{ runner.temp }}/schemas"
       - run: mcp-guard export-otlp --from-benchmark --out "${{ runner.temp }}/benchmark.otlp.json"

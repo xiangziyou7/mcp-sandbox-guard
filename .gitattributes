@@ -1,1 +1,2 @@
 **/artifact-schemas-*.json text eol=lf
+tests/test_supply_chain_gate_cand_a.py text eol=lf

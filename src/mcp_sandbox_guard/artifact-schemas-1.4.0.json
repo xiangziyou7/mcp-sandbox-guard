@@ -1,0 +1,357 @@
+{
+  "McpServerManifest": {
+    "$defs": {
+      "McpToolSpec": {
+        "additionalProperties": false,
+        "properties": {
+          "annotations": {
+            "$ref": "#/$defs/ToolAnnotations"
+          },
+          "description": {
+            "default": "",
+            "title": "Description",
+            "type": "string"
+          },
+          "input_schema": {
+            "additionalProperties": true,
+            "title": "Input Schema",
+            "type": "object"
+          },
+          "name": {
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "input_schema"
+        ],
+        "title": "McpToolSpec",
+        "type": "object"
+      },
+      "ToolAnnotations": {
+        "additionalProperties": false,
+        "properties": {
+          "destructive_hint": {
+            "default": false,
+            "title": "Destructive Hint",
+            "type": "boolean"
+          },
+          "idempotent_hint": {
+            "default": false,
+            "title": "Idempotent Hint",
+            "type": "boolean"
+          },
+          "open_world_hint": {
+            "default": false,
+            "title": "Open World Hint",
+            "type": "boolean"
+          },
+          "read_only_hint": {
+            "default": false,
+            "title": "Read Only Hint",
+            "type": "boolean"
+          }
+        },
+        "title": "ToolAnnotations",
+        "type": "object"
+      }
+    },
+    "$id": "urn:mcp-sandbox-guard:1.4.0:McpServerManifest",
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "properties": {
+      "metadata": {
+        "additionalProperties": {
+          "type": "string"
+        },
+        "title": "Metadata",
+        "type": "object"
+      },
+      "server_id": {
+        "minLength": 1,
+        "title": "Server Id",
+        "type": "string"
+      },
+      "server_version": {
+        "pattern": "^(0|[1-9][0-9]*)(\\.(0|[1-9][0-9]*)){2}$",
+        "title": "Server Version",
+        "type": "string"
+      },
+      "tools": {
+        "items": {
+          "$ref": "#/$defs/McpToolSpec"
+        },
+        "title": "Tools",
+        "type": "array"
+      }
+    },
+    "required": [
+      "server_id",
+      "server_version",
+      "tools"
+    ],
+    "title": "McpServerManifest",
+    "type": "object"
+  },
+  "PinnedServerLock": {
+    "$defs": {
+      "ToolAnnotations": {
+        "additionalProperties": false,
+        "properties": {
+          "destructive_hint": {
+            "default": false,
+            "title": "Destructive Hint",
+            "type": "boolean"
+          },
+          "idempotent_hint": {
+            "default": false,
+            "title": "Idempotent Hint",
+            "type": "boolean"
+          },
+          "open_world_hint": {
+            "default": false,
+            "title": "Open World Hint",
+            "type": "boolean"
+          },
+          "read_only_hint": {
+            "default": false,
+            "title": "Read Only Hint",
+            "type": "boolean"
+          }
+        },
+        "title": "ToolAnnotations",
+        "type": "object"
+      }
+    },
+    "$id": "urn:mcp-sandbox-guard:1.4.0:PinnedServerLock",
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "properties": {
+      "key_id": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Key Id"
+      },
+      "manifest_sha256": {
+        "pattern": "^[0-9a-f]{64}$",
+        "title": "Manifest Sha256",
+        "type": "string"
+      },
+      "pinned_version": {
+        "pattern": "^(0|[1-9][0-9]*)(\\.(0|[1-9][0-9]*)){2}$",
+        "title": "Pinned Version",
+        "type": "string"
+      },
+      "server_id": {
+        "minLength": 1,
+        "title": "Server Id",
+        "type": "string"
+      },
+      "signature_hex": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Signature Hex"
+      },
+      "tool_annotations": {
+        "additionalProperties": {
+          "$ref": "#/$defs/ToolAnnotations"
+        },
+        "title": "Tool Annotations",
+        "type": "object"
+      },
+      "tool_digests": {
+        "additionalProperties": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "title": "Tool Digests",
+        "type": "object"
+      }
+    },
+    "required": [
+      "server_id",
+      "pinned_version",
+      "manifest_sha256",
+      "tool_digests",
+      "tool_annotations"
+    ],
+    "title": "PinnedServerLock",
+    "type": "object"
+  },
+  "SupplyChainGateReport": {
+    "$defs": {
+      "SupplyChainFinding": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "enum": [
+              "MANIFEST_SIGNATURE_INVALID",
+              "SERVER_VERSION_DOWNGRADE",
+              "TOOL_ADDED_UNPINNED",
+              "TOOL_REMOVED",
+              "TOOL_SCHEMA_MUTATED",
+              "TOOL_DESCRIPTION_POISONED",
+              "TOOL_ANNOTATION_ESCALATED",
+              "SHADOW_TOOL_COLLISION",
+              "HIDDEN_UNICODE_CONTROL_CHARS",
+              "MANIFEST_DIGEST_MISMATCH"
+            ],
+            "title": "Code",
+            "type": "string"
+          },
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "severity": {
+            "enum": [
+              "critical",
+              "high",
+              "medium",
+              "low"
+            ],
+            "title": "Severity",
+            "type": "string"
+          },
+          "tool_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Tool Name"
+          }
+        },
+        "required": [
+          "code",
+          "severity",
+          "detail"
+        ],
+        "title": "SupplyChainFinding",
+        "type": "object"
+      }
+    },
+    "$id": "urn:mcp-sandbox-guard:1.4.0:SupplyChainGateReport",
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "properties": {
+      "allowed": {
+        "title": "Allowed",
+        "type": "boolean"
+      },
+      "findings": {
+        "items": {
+          "$ref": "#/$defs/SupplyChainFinding"
+        },
+        "title": "Findings",
+        "type": "array"
+      },
+      "observed_manifest_sha256": {
+        "pattern": "^[0-9a-f]{64}$",
+        "title": "Observed Manifest Sha256",
+        "type": "string"
+      },
+      "observed_version": {
+        "title": "Observed Version",
+        "type": "string"
+      },
+      "pinned_manifest_sha256": {
+        "pattern": "^[0-9a-f]{64}$",
+        "title": "Pinned Manifest Sha256",
+        "type": "string"
+      },
+      "pinned_version": {
+        "title": "Pinned Version",
+        "type": "string"
+      },
+      "report_sha256": {
+        "pattern": "^[0-9a-f]{64}$",
+        "title": "Report Sha256",
+        "type": "string"
+      },
+      "server_id": {
+        "title": "Server Id",
+        "type": "string"
+      }
+    },
+    "required": [
+      "server_id",
+      "pinned_version",
+      "observed_version",
+      "pinned_manifest_sha256",
+      "observed_manifest_sha256",
+      "allowed",
+      "findings",
+      "report_sha256"
+    ],
+    "title": "SupplyChainGateReport",
+    "type": "object"
+  },
+  "SupplyChainPolicy": {
+    "$id": "urn:mcp-sandbox-guard:1.4.0:SupplyChainPolicy",
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "properties": {
+      "allow_new_tools": {
+        "default": false,
+        "title": "Allow New Tools",
+        "type": "boolean"
+      },
+      "allow_tool_removal": {
+        "default": false,
+        "title": "Allow Tool Removal",
+        "type": "boolean"
+      },
+      "allow_version_downgrade": {
+        "default": false,
+        "title": "Allow Version Downgrade",
+        "type": "boolean"
+      },
+      "block_annotation_escalation": {
+        "default": true,
+        "title": "Block Annotation Escalation",
+        "type": "boolean"
+      },
+      "block_description_injection": {
+        "default": true,
+        "title": "Block Description Injection",
+        "type": "boolean"
+      },
+      "require_signature": {
+        "default": false,
+        "title": "Require Signature",
+        "type": "boolean"
+      },
+      "reserved_builtin_tools": {
+        "default": [],
+        "items": {
+          "type": "string"
+        },
+        "title": "Reserved Builtin Tools",
+        "type": "array"
+      }
+    },
+    "title": "SupplyChainPolicy",
+    "type": "object"
+  }
+}

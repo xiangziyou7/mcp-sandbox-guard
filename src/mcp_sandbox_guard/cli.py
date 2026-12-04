@@ -1,18 +1,20 @@
-"""Command-line entry point. Policy failures use status 1, input errors use status 2."""
+"""Offline command-line entry points for MCP guards and artifact verification."""
 
 import argparse
 import json
+import os
 import sqlite3
 import sys
 from collections.abc import Sequence
 from contextlib import ExitStack
 from io import BytesIO
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import BinaryIO
 
 from pydantic import TypeAdapter
 
-from . import ask_approval
+from . import ask_approval, supply_chain_gate
 from ._approval_cli import CliNonceRegistry, decode_trusted_keys
 from ._benchmark import EXPECTED_BENCHMARK_SHA256, BenchmarkSuite, run_benchmark
 from ._core import Decision, canonical_json
@@ -42,6 +44,63 @@ def _json_input(source: str) -> bytes:
     if source.lstrip().startswith("{"):
         return source.encode("utf-8")
     return Path(source).read_bytes()
+
+
+def _supply_chain_command(args: argparse.Namespace) -> int:
+    def wire(source: str) -> str:
+        return canonical_json(_decode(_json_input(source)))
+
+    manifest = supply_chain_gate.McpServerManifest.model_validate_json(
+        wire(args.manifest), strict=True
+    )
+    if args.command == "pin-manifest":
+        secret = None
+        if args.secret_env is not None:
+            value = os.getenv(args.secret_env)
+            if value is None:
+                raise ValueError("Signing environment variable is missing")
+            secret = value.encode("utf-8")
+        lock = supply_chain_gate.pin_server_manifest(manifest, key_id=args.key_id, secret=secret)
+        out = args.out
+        if (
+            not args.manifest.lstrip().startswith("{")
+            and out.exists()
+            and out.samefile(args.manifest)
+        ):
+            raise ValueError("Manifest and lock must be distinct files")
+        with TemporaryDirectory(dir=out.parent) as tmp:
+            stage = Path(tmp) / "lock.json"
+            stage.write_bytes((canonical_json(lock) + "\n").encode("ascii"))
+            stage.replace(out)
+        return 0
+
+    lock = supply_chain_gate.PinnedServerLock.model_validate_json(wire(args.lock), strict=True)
+    policy = (
+        supply_chain_gate.SupplyChainPolicy.model_validate_json(wire(args.policy), strict=True)
+        if args.policy is not None
+        else None
+    )
+    keys: dict[str, bytes] = {}
+    if args.keys is not None:
+        key_map = TypeAdapter(dict[str, str]).validate_python(
+            _decode(_json_input(args.keys)), strict=True
+        )
+        keys = {name: value.encode("utf-8") for name, value in key_map.items()}
+        if any(not name.strip() or len(secret_bytes) < 16 for name, secret_bytes in keys.items()):
+            raise ValueError("Invalid verification key material")
+    report = supply_chain_gate.evaluate_supply_chain_gate(
+        manifest, lock, policy=policy, trusted_keys=keys, peer_tool_names=args.peer_tool
+    )
+    if not supply_chain_gate.verify_supply_chain_report(report):
+        raise ValueError("Report integrity check failed")
+    print(
+        canonical_json(report)
+        if args.json
+        else "allowed"
+        if report.allowed
+        else ", ".join(f.code for f in report.findings)
+    )
+    return 0 if report.allowed else 2
 
 
 def _policy(source: str) -> FirewallPolicy:
@@ -164,6 +223,22 @@ def _main(argv: Sequence[str] | None, prog: str, artifact_version: str) -> int:
         "--now-s", type=int, required=True, help="trusted verification time in seconds"
     )
     approval.add_argument("--json", action="store_true")
+    pin = commands.add_parser("pin-manifest", help="pin an offline MCP server manifest")
+    pin.add_argument("--manifest", required=True)
+    pin.add_argument("--out", type=Path, required=True)
+    pin.add_argument("--key-id")
+    pin.add_argument(
+        "--secret-env", help="environment variable containing the UTF-8 signing secret"
+    )
+    verify = commands.add_parser(
+        "verify-supply-chain", help="check an observed manifest against a lock"
+    )
+    verify.add_argument("--manifest", required=True)
+    verify.add_argument("--lock", required=True)
+    verify.add_argument("--policy")
+    verify.add_argument("--keys", help="JSON object or file mapping key IDs to UTF-8 secrets")
+    verify.add_argument("--peer-tool", action="append", default=[])
+    verify.add_argument("--json", action="store_true")
     schemas = commands.add_parser("export-schemas")
     schemas.add_argument("--out-dir", type=Path, required=True)
     simulation = commands.add_parser("simulate-policy")
@@ -194,9 +269,17 @@ def _main(argv: Sequence[str] | None, prog: str, artifact_version: str) -> int:
             choices=SCHEMA_VERSIONS,
             default=LATEST_SCHEMA_VERSION if exporter is schemas else artifact_version,
         )
-    args = parser.parse_args(argv)
+    arguments = sys.argv[1:] if argv is None else argv
+    try:
+        args = parser.parse_args(arguments)
+    except SystemExit as exc:
+        if exc.code == 2 and arguments and arguments[0] in ("pin-manifest", "verify-supply-chain"):
+            return 1
+        raise
     redactor = FailClosedRedactor()
     try:
+        if args.command in ("pin-manifest", "verify-supply-chain"):
+            return _supply_chain_command(args)
         if args.command in ("sanitize-output", "check-egress"):
             if args.command == "sanitize-output":
                 text = args.input.read_bytes().decode("utf-8")
@@ -399,7 +482,7 @@ def _main(argv: Sequence[str] | None, prog: str, artifact_version: str) -> int:
         return int(not suite.passed and (args.command == "report" or args.check))
     except (OSError, ValueError, RecursionError, RuntimeError, sqlite3.Error):
         print("guard input or execution error", file=sys.stderr)
-        return 2
+        return 1 if args.command in ("pin-manifest", "verify-supply-chain") else 2
 
 
 if __name__ == "__main__":
