@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+from dataclasses import asdict, is_dataclass
 from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict
@@ -28,6 +29,8 @@ class Decision(StrEnum):
 def canonical_json(value: object) -> str:
     if isinstance(value, BaseModel):
         value = value.model_dump(mode="json")
+    elif is_dataclass(value) and not isinstance(value, type):
+        value = asdict(value)
     return json.dumps(
         value, sort_keys=True, ensure_ascii=True, separators=(",", ":"), allow_nan=False
     )

@@ -1,4 +1,4 @@
-# MCP Sandbox Guard v1.1.0
+# MCP Sandbox Guard v1.2.0
 
 ## Admission and execution boundary
 
@@ -62,16 +62,43 @@ No event dispatches a tool or executes a command. Path policy checks use the hos
 
 ## Offline audit formats
 
+### Tool-output normalization
+
+`sanitize_tool_output` accepts decoded UTF-8 text. It hashes the original bytes, computes the largest complete UTF-8 prefix within the byte budget, and removes enabled Unicode controls. An offset map links the cleaned text to the original Python string. Both character positions and finding lengths count Unicode code points, starting at zero. Line endings participate in the digest.
+
+| Rule | Severity | Match and strip-mode behavior below the quarantine threshold |
+| --- | --- | --- |
+| OUT-001 | low | Remove U+180E, U+200B through U+200D, U+2060 through U+2064, U+FEFF and supplementary tag characters U+E0000 through U+E007F. |
+| OUT-002 | medium | Remove bidirectional controls U+202A through U+202E and U+2066 through U+2069. |
+| OUT-003 | medium | Replace angle brackets on opening and closing system, developer and tool_result tags with square brackets. Matching ignores ASCII case. |
+| OUT-004 | high | Replace a matched instruction override with a period. |
+| OUT-005 | critical | Detect an explicit transfer verb followed by a secret or environment noun phrase. This severity always reaches the threshold. |
+| OUT-006 | medium | Truncate at a complete character boundary. The finding identifies the discarded suffix. |
+
+The lexical scan checks the complete normalized input, including text beyond the byte limit. It also checks the retained prefix because truncation can create a word boundary. The fixed patterns use distinct words separated by whitespace and a bounded number of optional modifiers. The scanner merges ordered findings in linear time. Offsets, findings and output require O(n) space in the worst case.
+
+The inclusive severity threshold applies in every mode. An explicit quarantine mode replaces even a clean body with a canonical JSON placeholder. It contains the original digest and sorted, unique rule IDs. Below threshold, audit returns the original body and records findings, and strip returns the cleaned prefix. The byte limit applies to retained source text. The placeholder has its own fixed-format metadata. `bytes_removed` counts the net UTF-8 reduction in strip mode and the full discarded input in quarantine. A clean report has severity `info`. The host passes only `sanitized_text` into the prompt and retains the report separately. Detection uses specific lexical rules, so the host continues to treat external content as untrusted.
+
+### Outbound destinations
+
+`evaluate_egress_url` parses one URL locally and checks the supplied resolution results. The default policy denies unmatched domains and permits only HTTPS on port 443. A domain entry matches the normalized host or a subdomain separated by a dot. Deny entries take precedence. With `default_action="allow"`, unmatched domains pass the domain check. Scheme, port, authority and IP checks still apply.
+
+Hosts are lowercased and lose one terminal dot. With non-ASCII hosts enabled the evaluator uses the standard-library IDNA codec. IP literals are canonicalized with `ipaddress`. The guard rejects ambiguous numeric IPv4 names, IPv4-mapped IPv6, encoded hosts, scoped addresses, malformed authorities and disallowed userinfo. The link-local check includes the IPv6 metadata address `fd00:ec2::254`. Private-address blocking also covers loopback, multicast and non-global addresses. HTTP and HTTPS use effective ports 80 and 443 when the URL omits a port.
+
+Any denied or malformed supplied IP rejects the destination. Decisions contain the original URL and sorted unique reason codes. The SHA-256 covers the canonical decision fields excluding the digest itself. Treat the receipt as sensitive when the URL contains credentials or query parameters. The evaluator opens no sockets. The transport owns DNS resolution, binds its connection to a checked address and repeats the evaluation on redirects.
+
+### OTLP and schema bundles
+
 OTLP JSON projects decisions onto fixed attribute names. Available policy and request digests, the decision, and sorted unique violation codes are exported. RPC records inherit receipt digests when present. Shell spans fingerprint the normalized command and use the ruleset digest. All attribute strings undergo redaction and contract verification. The status enum uses 1 for ALLOW and 2 for a denial, pending approval or error. Caller-supplied unsigned 64-bit nanosecond times are encoded as decimal strings. IDs derive from canonical sanitized span data, timestamps and the record's ordinal. The bundle checksum covers the canonical UTF-8 document exactly as written to disk.
 
 The v1.1.0 bundle combines the eight frozen v1.0.0 serialization schemas with TaintDecision and PolicySimulationReport. Each schema keeps its original versioned URN and Draft 2020-12 dialect. The index hashes the exact UTF-8 bytes of each file including its final LF. The writer stages the files and publishes the index last. Consumers verify those hashes when reading during an update. Use separate directories for different export versions.
 
-`msg export-schemas` exports ten artifacts. Existing Python schema calls and the `mcp-guard` schema and benchmark OTLP exporters default to v1.0.0. Select v1.1.0 with the Python `version` argument or the exporters' `--artifact-version` option. The v1.1.0 benchmark contains twelve scenarios, and the HTML report renders one inline SVG per scenario.
+`msg export-schemas` defaults to v1.1.0 and ten artifacts. Python schema calls and the `mcp-guard` schema and benchmark OTLP exporters default to v1.0.0. Select v1.2.0 with the Python `version` argument or the exporters' `--artifact-version` option to include `sanitization_report` and `egress_decision`. The current benchmark and HTML scorecard cover fourteen scenarios. Versioned benchmark OTLP export retains the ten- and twelve-scenario suites for earlier versions.
 
 ## CLI status
 
 | Status | Meaning |
 | --- | --- |
 | 0 | Successful operation, valid delegation or passing check. Artifact exports report successful serialization, including a span describing a denial. |
-| 1 | Denial or pending review, escalation in policy comparison, invalid delegation integrity or authority, sensitive input under redact --check, failed fuzz invariant or failed benchmark gate. |
+| 1 | Denial or pending review, quarantined tool output, denied outbound destination, escalation in policy comparison, invalid delegation integrity or authority, sensitive input under redact --check, failed fuzz invariant or failed benchmark gate. |
 | 2 | Invalid arguments, malformed model or file, I/O failure, or execution error. Invalid RPC input takes precedence over a denial elsewhere in the transcript. |

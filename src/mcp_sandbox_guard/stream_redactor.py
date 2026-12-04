@@ -114,7 +114,10 @@ class StreamingRedactor:
             ):
                 clean = "data: " + clean
             # A JSON record can be reinterpreted as plain text after concatenation.
-            if self.redactor.find_secret_markers(clean) or self.redactor.redact_text(clean) != clean:
+            if (
+                self.redactor.find_secret_markers(clean)
+                or self.redactor.redact_text(clean) != clean
+            ):
                 clean = OMITTED
         self._fold = (
             self._discard

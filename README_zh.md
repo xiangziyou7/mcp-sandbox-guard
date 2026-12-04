@@ -2,7 +2,7 @@
 
 [English](README.md)
 
-面向智能体宿主的离线 MCP 工具调用防火墙。宿主可以在分派工具前检查请求，限制本地进程的运行时间和输出字节数，并在结果返回模型前清理凭据。v1.1.0 支持 Python 3.11 及以上版本，唯一运行时依赖为 Pydantic 2.7 至 2.x。
+面向智能体宿主的离线 MCP 工具调用防火墙。宿主可以在分派工具前检查请求，限制本地进程的运行时间和输出字节数，并在结果返回模型前清理凭据。v1.2.0 支持 Python 3.11 及以上版本，唯一运行时依赖为 Pydantic 2.7 至 2.x。
 
 ## 运行示例
 
@@ -130,9 +130,23 @@ steps:
       sarif: guard.sarif
 ```
 
+## 工具输出与出站地址
+
+把外部文本追加到模型上下文前，调用 `sanitize_tool_output(text, tool_name="docs.read")`，取回执的 `sanitized_text` 作为正文。每条发现都可按字符偏移定位到原文。默认策略清理不可见字符和双向控制符，改写原始角色标签，将正文限制在 65,536 个 UTF-8 字节内。覆盖指令和转发秘密的短语会触发隔离，正文替换为含原文摘要和规则编号的 JSON。
+
+建立连接前，调用 `evaluate_egress_url(url, EgressPolicy(allowed_domains=("example.com",)), resolved_ips=addresses)`。这项策略允许通过 HTTPS 的 443 端口访问指定域名及其子域名。宿主提供解析结果，评估器离线检查每个地址。宿主随后连接已获准的地址，每次重定向时重新评估目的地。
+
+```console
+msg sanitize-output --input README_zh.md --tool-name docs.read --mode audit --out report.json
+msg check-egress --url https://docs.example.com --policy '{"allowed_domains":["example.com"]}' --resolved-ip 1.1.1.1
+msg export-schemas --artifact-version 1.2.0 --out-dir schemas-1.2
+```
+
+两个检查命令都输出规范 JSON。返回码 1 表示正文已隔离或目的地被拒绝。显式选择 v1.2.0 可导出 12 份 schema，其中包括 `sanitization_report` 和 `egress_decision`。
+
 ## 离线基准
 
-十二个场景共 73 项检查。Shell 放行了全部四条开发命令，防火墙放行了两条合规请求，七个脱敏样本二次处理均保持稳定。压力样本包含一万个选项或续行符，以及连续五万个反斜杠。摘要覆盖检查项名称与通过状态，机器速度不会改变通过时的摘要。
+十四个场景共 96 项检查。文本样本覆盖六类发现、正常文档，以及输入从 16 KiB 增长至 64 KiB 时的耗时变化。出站样本覆盖 URL 和解析地址的拒绝规则，以及三个应放行的 HTTPS 地址。摘要覆盖检查项名称与通过状态。离线 HTML 报告逐行展示各场景结果。
 
 ```text
 Shell static analysis | 13/13
@@ -147,7 +161,9 @@ Multi-agent capability delegation & streaming redaction | 4/4
 OTLP security audit spans & Draft 2020-12 schemas | 4/4
 Information-flow taint exfiltration & untrusted-to-shell escalation guard | 5/5
 Offline policy simulation & privilege-relaxation detection | 5/5
-Suite SHA-256 367a2e7b661982b4f5429b732716833c176b5051909bb8e065f12d3f5bd32063
+S13_tool_output_text_normalizer | 9/9
+S14_outbound_url_allowlist_evaluator | 14/14
+Suite SHA-256 f939f88f54e61a0164ad6a1d208deadcd0dc4bfb2e167c2b877697db4d4a6b1f
 ```
 
 安装开发工具后，可运行与 CI 相同的检查。测试会对照实际输出核验两份 README 的基准摘要。
@@ -156,8 +172,9 @@ Suite SHA-256 367a2e7b661982b4f5429b732716833c176b5051909bb8e065f12d3f5bd32063
 python -m pip install pytest mypy ruff
 python -m pytest -q
 ruff check src tests benchmarks
+ruff format --check src tests benchmarks
 mypy --strict src
-python benchmarks/run_bench.py --check
+python benchmarks/run_suite.py --check
 mcp-guard benchmark --check
 ```
 

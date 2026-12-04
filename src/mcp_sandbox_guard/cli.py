@@ -9,9 +9,12 @@ from io import BytesIO
 from pathlib import Path
 from typing import BinaryIO
 
+from pydantic import TypeAdapter
+
 from ._benchmark import BenchmarkSuite, run_benchmark
 from ._core import Decision, canonical_json
 from .delegation import DelegationChain, verify_delegation_chain
+from .egress import EgressPolicy, evaluate_egress_url
 from .fuzzer import run_security_fuzz
 from .html_report import render_report
 from .mcp_middleware import _DEFAULT_LIMIT, MCPJsonRpcGuard, _bounded_lines, _decode
@@ -24,8 +27,9 @@ from .policy_firewall import (
 )
 from .policy_loader import diff_policies, load_policy
 from .redactor import FailClosedRedactor
+from .sanitizer import SanitizerPolicy, sanitize_tool_output
 from .sarif import render_sarif_json
-from .schemas import LATEST_SCHEMA_VERSION, SCHEMA_VERSION, write_schema_bundle
+from .schemas import SCHEMA_VERSION, SCHEMA_VERSIONS, write_schema_bundle
 from .shell_analyzer import ShellAnalyzer
 from .simulator import TaintEvent, load_simulation_policy, read_events, simulate_policy_change
 from .taint import TaintPolicy, TaintTracker
@@ -92,12 +96,22 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 
 def msg_main(argv: Sequence[str] | None = None) -> int:
-    return _main(argv, "msg", LATEST_SCHEMA_VERSION)
+    return _main(argv, "msg", "1.1.0")
 
 
 def _main(argv: Sequence[str] | None, prog: str, artifact_version: str) -> int:
     parser = argparse.ArgumentParser(prog=prog)
     commands = parser.add_subparsers(dest="command", required=True)
+    sanitize = commands.add_parser("sanitize-output")
+    sanitize.add_argument("--input", type=Path, required=True)
+    sanitize.add_argument("--tool-name", default="unknown")
+    sanitize.add_argument("--mode", choices=("audit", "strip", "quarantine"), default="strip")
+    sanitize.add_argument("--out", type=Path)
+    egress = commands.add_parser("check-egress")
+    egress.add_argument("--url", required=True)
+    egress.add_argument("--policy", help="egress policy JSON object or file")
+    egress.add_argument("--resolved-ip", action="append", default=[])
+    egress.add_argument("--out", type=Path)
     scan = commands.add_parser("scan-shell")
     scan.add_argument("--code", required=True)
     scan.add_argument("--language", choices=("bash", "python"), default="bash")
@@ -163,12 +177,36 @@ def _main(argv: Sequence[str] | None, prog: str, artifact_version: str) -> int:
     for exporter in (schemas, otlp):
         exporter.add_argument(
             "--artifact-version",
-            choices=(SCHEMA_VERSION, LATEST_SCHEMA_VERSION),
+            choices=SCHEMA_VERSIONS,
             default=artifact_version,
         )
     args = parser.parse_args(argv)
     redactor = FailClosedRedactor()
     try:
+        if args.command in ("sanitize-output", "check-egress"):
+            if args.command == "sanitize-output":
+                text = args.input.read_bytes().decode("utf-8")
+                result = sanitize_tool_output(
+                    text, tool_name=args.tool_name, policy=SanitizerPolicy(mode=args.mode)
+                )
+                output = canonical_json(result)
+                blocked = result.action == "quarantined"
+            else:
+                destination_policy = (
+                    TypeAdapter(EgressPolicy).validate_json(_json_input(args.policy), strict=True)
+                    if args.policy is not None
+                    else EgressPolicy()
+                )
+                destination = evaluate_egress_url(
+                    args.url, destination_policy, resolved_ips=args.resolved_ip
+                )
+                output = canonical_json(destination)
+                blocked = not destination.allowed
+            if args.out:
+                args.out.write_bytes((output + "\n").encode("ascii"))
+            else:
+                print(output)
+            return int(blocked)
         if args.command == "simulate-policy":
             report_data = simulate_policy_change(
                 read_events(args.events),

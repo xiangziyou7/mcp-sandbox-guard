@@ -10,6 +10,7 @@ from .delegation import (
     firewall_for_delegation,
     verify_delegation_chain,
 )
+from .egress import EgressDecision, EgressPolicy, evaluate_egress_url
 from .fuzzer import FuzzFailure, FuzzReport, run_security_fuzz
 from .mcp_middleware import (
     ApprovalCallback,
@@ -42,6 +43,12 @@ from .redactor import (
     find_secret_markers,
 )
 from .sandbox_runner import SandboxConfig, SandboxExecutionResult, SandboxRunner
+from .sanitizer import (
+    SanitizationFinding,
+    SanitizationReport,
+    SanitizerPolicy,
+    sanitize_tool_output,
+)
 from .sarif import (
     Sarif,
     render_sarif_json,
@@ -70,7 +77,7 @@ from .taint import (
     TaintTracker,
 )
 
-__version__ = "1.1.0"
+__version__ = "1.2.0"
 
 __all__ = [
     "ApprovalCallback",
@@ -81,6 +88,8 @@ __all__ = [
     "DelegationScope",
     "DelegationToken",
     "DelegationVerificationReport",
+    "EgressDecision",
+    "EgressPolicy",
     "FailClosedRedactor",
     "FirewallPolicy",
     "FuzzFailure",
@@ -102,6 +111,9 @@ __all__ = [
     "SandboxConfig",
     "SandboxExecutionResult",
     "SandboxRunner",
+    "SanitizationFinding",
+    "SanitizationReport",
+    "SanitizerPolicy",
     "Sarif",
     "Severity",
     "ShellAnalyzer",
@@ -119,6 +131,7 @@ __all__ = [
     "assert_redacted",
     "canonical_json",
     "diff_policies",
+    "evaluate_egress_url",
     "export_artifact_schemas",
     "export_otlp_audit_bundle",
     "extract_inline_scripts",
@@ -130,6 +143,7 @@ __all__ = [
     "receipt_to_otlp_span",
     "render_sarif_json",
     "run_security_fuzz",
+    "sanitize_tool_output",
     "sha256_canonical",
     "simulate_policy_change",
     "to_sarif_from_benchmark",

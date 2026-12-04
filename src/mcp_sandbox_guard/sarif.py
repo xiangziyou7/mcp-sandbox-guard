@@ -20,6 +20,8 @@ _Finding = tuple[str, str, str, dict[str, JsonValue]]
 
 
 def _document(findings: Iterable[_Finding], redactor: FailClosedRedactor | None) -> Sarif:
+    from . import __version__
+
     scrub = redactor or FailClosedRedactor()
     rules: set[str] = set()
     results: list[JsonValue] = []
@@ -44,7 +46,7 @@ def _document(findings: Iterable[_Finding], redactor: FailClosedRedactor | None)
                 "tool": {
                     "driver": {
                         "name": "mcp-sandbox-guard",
-                        "version": "1.1.0",
+                        "version": __version__,
                         "rules": [{"id": key} for key in sorted(rules)],
                     }
                 },

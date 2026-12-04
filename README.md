@@ -2,7 +2,7 @@
 
 [简体中文](README_zh.md)
 
-An offline policy firewall for agents that call Model Context Protocol (MCP) tools. A host can authorize a call, bound a local process, and scrub the result before returning it to the model. Version 1.1.0 runs on Python 3.11 or later with Pydantic 2.7 through 2.x as its only runtime dependency.
+An offline policy firewall for agents that call Model Context Protocol (MCP) tools. A host can authorize a call, bound a local process, and scrub the result before returning it to the model. Version 1.2.0 runs on Python 3.11 or later with Pydantic 2.7 through 2.x as its only runtime dependency.
 
 ## Try a guarded call
 
@@ -56,6 +56,20 @@ mcp-guard report --from-benchmark --out audit.html
 ```
 
 Status 0 indicates success. Status 1 signals a denied or review-required call, sensitive input in redaction check mode, or a failed benchmark check. Status 2 signals invalid input or execution failure. Each CLI invocation starts a fresh accounting scope. HTML reports contain inline SVG and work offline.
+
+## Tool output and outbound destinations
+
+Call `sanitize_tool_output(text, tool_name="docs.read")` before appending external text to a prompt. Use the returned `sanitized_text` as the body. Findings identify the original character spans. The default policy strips invisible and bidirectional controls, neutralizes raw role tags and caps the body at 65,536 UTF-8 bytes. Instruction overrides and secret-forwarding phrases reach the default quarantine threshold. Quarantined bodies contain the original digest and rule IDs.
+
+Call `evaluate_egress_url(url, EgressPolicy(allowed_domains=("example.com",)), resolved_ips=addresses)` before connecting. This policy allows HTTPS on port 443 for the named domain and its subdomains. The evaluator checks every supplied IP offline. The host supplies resolution results, connects to an approved address and evaluates each redirect destination.
+
+```console
+msg sanitize-output --input README.md --tool-name docs.read --mode audit --out report.json
+msg check-egress --url https://docs.example.com --policy '{"allowed_domains":["example.com"]}' --resolved-ip 1.1.1.1
+msg export-schemas --artifact-version 1.2.0 --out-dir schemas-1.2
+```
+
+Both checks emit canonical JSON. Status 1 signals quarantine or destination denial. The v1.2.0 export contains 12 schemas, including `sanitization_report` and `egress_decision`.
 
 ## Policy inheritance and review
 
@@ -134,7 +148,7 @@ steps:
 
 ## Offline benchmark
 
-The twelve scenarios run 73 checks on synthetic inputs. The shell corpus allowed all four development commands. The firewall allowed both compliant calls. All seven redaction fixtures remained stable on a second pass. The stress checks exercise 10,000 options or continuations and runs of 50,000 backslashes. The suite hashes case names and pass states so machine speed does not change a passing digest.
+The fourteen scenarios run 96 checks on synthetic inputs. The text corpus covers six finding classes, benign documents and scaling from 16 to 64 KiB. The destination corpus covers deny rules for URLs and supplied addresses plus three allowed HTTPS URLs. The suite hashes check names and pass states. The offline HTML scorecard displays one row per scenario.
 
 ```text
 Shell static analysis | 13/13
@@ -149,7 +163,9 @@ Multi-agent capability delegation & streaming redaction | 4/4
 OTLP security audit spans & Draft 2020-12 schemas | 4/4
 Information-flow taint exfiltration & untrusted-to-shell escalation guard | 5/5
 Offline policy simulation & privilege-relaxation detection | 5/5
-Suite SHA-256 367a2e7b661982b4f5429b732716833c176b5051909bb8e065f12d3f5bd32063
+S13_tool_output_text_normalizer | 9/9
+S14_outbound_url_allowlist_evaluator | 14/14
+Suite SHA-256 f939f88f54e61a0164ad6a1d208deadcd0dc4bfb2e167c2b877697db4d4a6b1f
 ```
 
 Run the same checks as CI after installing the development tools. The test suite verifies this summary in both languages.
@@ -158,8 +174,9 @@ Run the same checks as CI after installing the development tools. The test suite
 python -m pip install pytest mypy ruff
 python -m pytest -q
 ruff check src tests benchmarks
+ruff format --check src tests benchmarks
 mypy --strict src
-python benchmarks/run_bench.py --check
+python benchmarks/run_suite.py --check
 mcp-guard benchmark --check
 ```
 

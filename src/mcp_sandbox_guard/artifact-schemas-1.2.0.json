@@ -1,0 +1,172 @@
+{
+  "egress_decision": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "schema_version": {
+        "const": "1.2.0"
+      },
+      "url": {
+        "type": "string"
+      },
+      "allowed": {
+        "type": "boolean"
+      },
+      "normalized_host": {
+        "type": "string"
+      },
+      "scheme": {
+        "type": "string"
+      },
+      "port": {
+        "type": [
+          "integer",
+          "null"
+        ],
+        "minimum": 0,
+        "maximum": 65535
+      },
+      "reason_codes": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "uniqueItems": true,
+        "minItems": 1
+      },
+      "decision_sha256": {
+        "type": "string",
+        "pattern": "^[0-9a-f]{64}$"
+      }
+    },
+    "required": [
+      "schema_version",
+      "url",
+      "allowed",
+      "normalized_host",
+      "scheme",
+      "port",
+      "reason_codes",
+      "decision_sha256"
+    ],
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "urn:mcp-sandbox-guard:1.2.0:egress_decision"
+  },
+  "sanitization_report": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "schema_version": {
+        "const": "1.2.0"
+      },
+      "tool_name": {
+        "type": "string"
+      },
+      "action": {
+        "type": "string",
+        "enum": [
+          "allow",
+          "sanitized",
+          "quarantined"
+        ]
+      },
+      "original_sha256": {
+        "type": "string",
+        "pattern": "^[0-9a-f]{64}$"
+      },
+      "sanitized_sha256": {
+        "type": "string",
+        "pattern": "^[0-9a-f]{64}$"
+      },
+      "sanitized_text": {
+        "type": "string"
+      },
+      "findings": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "rule_id": {
+              "type": "string",
+              "enum": [
+                "OUT-001",
+                "OUT-002",
+                "OUT-003",
+                "OUT-004",
+                "OUT-005",
+                "OUT-006"
+              ]
+            },
+            "severity": {
+              "type": "string",
+              "enum": [
+                "low",
+                "medium",
+                "high",
+                "critical"
+              ]
+            },
+            "offset": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "length": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "matched_preview": {
+              "type": "string",
+              "maxLength": 40
+            },
+            "action_taken": {
+              "type": "string",
+              "enum": [
+                "stripped",
+                "neutralized",
+                "audited",
+                "quarantined",
+                "truncated"
+              ]
+            }
+          },
+          "required": [
+            "rule_id",
+            "severity",
+            "offset",
+            "length",
+            "matched_preview",
+            "action_taken"
+          ]
+        }
+      },
+      "highest_severity": {
+        "type": "string",
+        "enum": [
+          "info",
+          "low",
+          "medium",
+          "high",
+          "critical"
+        ]
+      },
+      "bytes_removed": {
+        "type": "integer",
+        "minimum": 0
+      }
+    },
+    "required": [
+      "schema_version",
+      "tool_name",
+      "action",
+      "original_sha256",
+      "sanitized_sha256",
+      "sanitized_text",
+      "findings",
+      "highest_severity",
+      "bytes_removed"
+    ],
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "urn:mcp-sandbox-guard:1.2.0:sanitization_report"
+  }
+}
